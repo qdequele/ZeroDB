@@ -103,9 +103,34 @@ Decisions inside Option A, each open for review:
    dereferences to `RoTxn`. A consumer function typed `&RoTxn` that is
    called with a write transaction must become generic. The alternative, a
    wrapper `RwTxn` with `Deref`, would wrap every native transaction type.
-4. **Mutable iteration** (`iter_mut`, `prefix_iter_mut`, …) is not in the
-   first cut. It belongs to the typed layer and will be built over the safe
-   `RwCursor`, without `unsafe`, as a follow-up of this ADR.
+4. **Mutable iteration is a lending iterator.** `iter_mut`,
+   `rev_iter_mut`, `range_mut`, `rev_range_mut`, `prefix_iter_mut` and
+   `rev_prefix_iter_mut` take `&mut RwTxn` and return one type, `RwRange`
+   (heed's six names are aliases), over the native `RwCursor`. Its `next` is
+   an inherent method whose items borrow the iterator, not the transaction,
+   so `del_current`, `put_current`, `put_current_with_options` (flags, other
+   value codec) and `put_current_reserved_with_flags` are safe: the borrow
+   checker ends an item's borrow before a write. heed marks these writes
+   `unsafe` because its items outlive them. The cost: `next` is not
+   `Iterator::next`, so a consumer loops with `while let`, not `for`, and
+   copies what it keeps across a write. LIRA's loops (milli
+   `words_prefix_integer_docids`, the indexer's prefix delete, the vector
+   store, facet bulk APPEND, index-scheduler's reverse range, hannoy's
+   writer) already have that shape.
+   - The end bound is tested by byte order in the layer, after the cursor
+     step, because the entry and the database's comparator cannot be
+     borrowed together. A bounded write walk on a database with a custom
+     comparator is therefore refused with `Io(Unsupported)`; an unbounded
+     walk is allowed. Reading the comparator kind needs
+     `KeyCmp::is_default`, made public in `zerodb-core` (a read-only
+     accessor, no behavior change).
+   - When a walk ends on an entry past its bound, the cursor still stands
+     on that entry; the iterator records that it stands on no entry of its
+     own, so `del_current` returns `false` there instead of deleting it.
+     After a put, the iterator stands on the written key.
+   - A same-size reserved overwrite through the iterator starts from the
+     old bytes, not zeroes (the native `put_reserved` of an existing inline
+     value); `ReservedSpace::fill_zeroes` clears what was not written.
 5. **Same codec versions as heed**, pinned exactly (`=0.20.0`, `=0.21.0`),
    so the trait types are identical to heed's and to `heed-zerodb`'s.
 
@@ -116,7 +141,12 @@ Decisions inside Option A, each open for review:
 - The crate contains no `unsafe`.
 - Tests: the spike's integration tests cover typed get/put, codecs, range,
   prefix and reverse iteration, remapping, lazy decoding, `put_reserved`,
-  `delete_range`, and reads through a write transaction. Before approval of
+  `delete_range`, and reads through a write transaction; and the write
+  iterators: delete while iterating on a test of the borrowed key, a whole
+  prefix delete that stops at the bound, a reverse range that deletes or
+  rewrites with a size change, rewrites under another value codec, APPEND
+  and its `KeyExist`, reserved puts, excluded and all-`0xFF` bounds, and
+  the custom-comparator refusal. Before approval of
   an implementation beyond the spike: a differential test in
   `zerodb-oracle` comparing typed results with heed on LMDB for the same
   operations, and a compile test of LIRA's codec module.
@@ -131,5 +161,11 @@ Decisions inside Option A, each open for review:
 2. Keep a phantom lifetime on `Database` to cut consumer edits?
 3. Should `RwTxn` dereference to a read view (a wrapper type) instead of
    generic read methods?
-4. Version and publication: does `zerodb-typed` follow `zerodb`'s version
+4. Lending `next` (safe writes, no `for`) or heed's `Iterator` with
+   `unsafe` writes (drop-in loops)? A consumer could have both if the
+   layer also implemented `Iterator` for a read-only walk of `RwRange`.
+5. Bounded write walks on custom-comparator databases: refuse (now), or
+   expose the comparator from `RwCursor` alongside the entry so the layer
+   can test bounds in the database's order?
+6. Version and publication: does `zerodb-typed` follow `zerodb`'s version
    (0.2.0) and publish with it?
