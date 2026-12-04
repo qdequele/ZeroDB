@@ -4,8 +4,11 @@ use std::io;
 
 /// A value's reserved bytes, written in place through [`io::Write`].
 ///
-/// The region starts zeroed (D-015): bytes the closure does not write stay
-/// zero, where LMDB leaves them undefined.
+/// Through [`Database::put_reserved`](crate::Database::put_reserved) the
+/// region starts zeroed (D-015): bytes the closure does not write stay zero,
+/// where LMDB leaves them undefined. Through a write iterator, a same-size
+/// overwrite of an inline value starts from the old value's bytes; call
+/// [`ReservedSpace::fill_zeroes`] to clear what was not written.
 pub struct ReservedSpace<'a> {
     bytes: &'a mut [u8],
     written: usize,

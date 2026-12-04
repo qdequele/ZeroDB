@@ -20,6 +20,10 @@
 //!   A handle used in a transaction it is not valid in is refused when used
 //!   (ADR-0024), not at compile time.
 //! - [`Database::put_reserved`] leaves unwritten bytes zeroed (D-015).
+//! - Write iterators ([`Database::iter_mut`] and its range and prefix forms)
+//!   lend their items: [`RwRange::next`] is an inherent method whose items
+//!   borrow the iterator, so `del_current` and `put_current` are safe and
+//!   need no `unsafe` block.
 //!
 //! ```rust,no_run
 //! use zerodb_typed::types::{Str, U32};
@@ -46,6 +50,7 @@ mod database;
 mod error;
 mod iter;
 mod reserved;
+mod rw_iter;
 
 pub use byteorder;
 pub use heed_traits::{BoxedError, BytesDecode, BytesEncode};
@@ -61,6 +66,7 @@ pub use database::Database;
 pub use error::{Error, Result};
 pub use iter::{RoIter, RoPrefix, RoRange, RoRevIter, RoRevPrefix, RoRevRange};
 pub use reserved::ReservedSpace;
+pub use rw_iter::{RwIter, RwPrefix, RwRange, RwRevIter, RwRevPrefix, RwRevRange};
 
 /// A type with no value, for a database whose key or value type is not
 /// fixed: remap it before use, as with heed's `Unspecified`.

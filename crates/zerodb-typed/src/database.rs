@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 use std::ops::{Bound, RangeBounds};
 
 use crate::iter::{decode_pair, RoRange};
+use crate::rw_iter::{prefix_successor, Dir, RwRange};
 use crate::types::LazyDecode;
 use crate::{
     BytesDecode, BytesEncode, DatabaseStat, Env, Error, PutFlags, ReservedSpace, Result, RwTxn,
@@ -63,6 +64,38 @@ where
     KC: BytesEncode<'a>,
 {
     KC::bytes_encode(key).map_err(Error::Encoding)
+}
+
+/// An encoded `(lower, upper)` pair a write iterator owns.
+type OwnedBounds = (Bound<Vec<u8>>, Bound<Vec<u8>>);
+
+/// Encode a typed range into owned byte bounds.
+fn owned_bounds<'a, KC, R>(range: &'a R) -> Result<OwnedBounds>
+where
+    KC: BytesEncode<'a>,
+    R: RangeBounds<KC::EItem>,
+{
+    let own = |b: Bound<Cow<'a, [u8]>>| match b {
+        Bound::Included(k) => Bound::Included(k.into_owned()),
+        Bound::Excluded(k) => Bound::Excluded(k.into_owned()),
+        Bound::Unbounded => Bound::Unbounded,
+    };
+    let lo = own(encode_bound::<KC>(range.start_bound())?);
+    let hi = own(encode_bound::<KC>(range.end_bound())?);
+    Ok((lo, hi))
+}
+
+/// The byte bounds of the keys that start with the encoded `prefix`.
+fn prefix_bounds<'a, KC>(prefix: &'a KC::EItem) -> Result<OwnedBounds>
+where
+    KC: BytesEncode<'a>,
+{
+    let p = encode_key::<KC>(prefix)?.into_owned();
+    let hi = match prefix_successor(&p) {
+        Some(s) => Bound::Excluded(s),
+        None => Bound::Unbounded,
+    };
+    Ok((Bound::Included(p), hi))
 }
 
 fn decode_entry<'txn, KC, DC>(
@@ -394,6 +427,115 @@ impl<KC, DC> Database<KC, DC> {
     {
         let p = encode_key::<KC>(prefix)?;
         Ok(RoRange::new(self.inner.rev_prefix_iter(txn, &p)))
+    }
+
+    fn rw_range<'t, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+        dir: Dir,
+        lower: Bound<Vec<u8>>,
+        upper: Bound<Vec<u8>>,
+    ) -> Result<RwRange<'t, 'env, KC, DC>> {
+        RwRange::new(self.inner.rw_cursor(txn), dir, lower, upper)
+    }
+
+    /// A write iterator over every entry, in key order.
+    ///
+    /// # Errors
+    ///
+    /// None at creation; the iterator yields engine and codec errors.
+    pub fn iter_mut<'t, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+    ) -> Result<RwRange<'t, 'env, KC, DC>> {
+        self.rw_range(txn, Dir::Fwd, Bound::Unbounded, Bound::Unbounded)
+    }
+
+    /// A write iterator over every entry, in reverse key order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::iter_mut`].
+    pub fn rev_iter_mut<'t, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+    ) -> Result<RwRange<'t, 'env, KC, DC>> {
+        self.rw_range(txn, Dir::Rev, Bound::Unbounded, Bound::Unbounded)
+    }
+
+    /// A write iterator over the entries whose keys are in `range`, in key
+    /// order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encoding`] for a bound; [`Error::Io`] (`Unsupported`) on a
+    /// database with a custom comparator.
+    pub fn range_mut<'a, 't, 'env, R>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+        range: &'a R,
+    ) -> Result<RwRange<'t, 'env, KC, DC>>
+    where
+        KC: BytesEncode<'a>,
+        R: RangeBounds<KC::EItem>,
+    {
+        let (lo, hi) = owned_bounds::<KC, R>(range)?;
+        self.rw_range(txn, Dir::Fwd, lo, hi)
+    }
+
+    /// A write iterator over the entries whose keys are in `range`, in
+    /// reverse key order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::range_mut`].
+    pub fn rev_range_mut<'a, 't, 'env, R>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+        range: &'a R,
+    ) -> Result<RwRange<'t, 'env, KC, DC>>
+    where
+        KC: BytesEncode<'a>,
+        R: RangeBounds<KC::EItem>,
+    {
+        let (lo, hi) = owned_bounds::<KC, R>(range)?;
+        self.rw_range(txn, Dir::Rev, lo, hi)
+    }
+
+    /// A write iterator over the entries whose encoded keys start with the
+    /// encoded `prefix`, in key order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::range_mut`].
+    pub fn prefix_iter_mut<'a, 't, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+        prefix: &'a KC::EItem,
+    ) -> Result<RwRange<'t, 'env, KC, DC>>
+    where
+        KC: BytesEncode<'a>,
+    {
+        let (lo, hi) = prefix_bounds::<KC>(prefix)?;
+        self.rw_range(txn, Dir::Fwd, lo, hi)
+    }
+
+    /// A write iterator over the entries whose encoded keys start with the
+    /// encoded `prefix`, in reverse key order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::range_mut`].
+    pub fn rev_prefix_iter_mut<'a, 't, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+        prefix: &'a KC::EItem,
+    ) -> Result<RwRange<'t, 'env, KC, DC>>
+    where
+        KC: BytesEncode<'a>,
+    {
+        let (lo, hi) = prefix_bounds::<KC>(prefix)?;
+        self.rw_range(txn, Dir::Rev, lo, hi)
     }
 
     /// Insert or replace the value of `key`.
