@@ -1514,6 +1514,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerodb-typed"
+version = "0.2.0"
+dependencies = [
+ "bincode",
+ "byteorder",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zerodb",
+]
+
+[[package]]
 name = "zerofrom"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -67,6 +67,8 @@ impl From<zerodb::Error> for Error {
             zerodb::Error::Io(io) => Error::Io(io),
             zerodb::Error::Mdb(m) => Error::Mdb(m.into()),
             zerodb::Error::EnvAlreadyOpened => Error::EnvAlreadyOpened,
+            zerodb::Error::Encoding(b) => Error::Encoding(b),
+            zerodb::Error::Decoding(b) => Error::Decoding(b),
             // `zerodb::Error` is #[non_exhaustive]; a future variant maps to the
             // catch-all `Problem` until the taxonomy grows a peer.
             _ => Error::Mdb(MdbError::Problem),

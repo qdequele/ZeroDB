@@ -173,7 +173,9 @@ For changes that could affect Meilisearch or hannoy, also run the consumer gate
 - **No new dependency without an ADR.** The current allowlist: `memmap2`,
   `libc`, `thiserror`, `rand` (allowed, currently unused), `proptest`,
   `arbitrary`, `criterion`; the heed-surface re-exports `heed-traits`,
-  `heed-types` and `byteorder` in `heed-zerodb` only (ADR-0003); `loom` under
+  `heed-types` and `byteorder` in `heed-zerodb` only (ADR-0003); `byteorder`,
+  and `serde`, `serde_json` and `bincode` behind features, in `zerodb-typed`
+  only (ADR-0049, Proposed); `loom` under
   `cfg(loom)` in `zerodb-core` only (ADR-0006); `libfuzzer-sys` in `fuzz/` only
   (ADR-0001). `tempfile` is a dev-dependency of `heed-zerodb` without an ADR
   and awaits a maintainer decision.

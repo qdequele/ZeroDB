@@ -197,10 +197,11 @@ impl KeyCmp<'_> {
         self.compare(a, b) == Ordering::Equal
     }
 
-    /// Whether this is the default (memcmp) ordering.
-    #[cfg(test)]
+    /// Whether this is the default (memcmp) ordering. A caller that tests a
+    /// bound over a cursor without keeping its comparator borrowed (the
+    /// typed write iterators of `zerodb-typed`) reads this once.
     #[must_use]
-    pub(crate) fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         matches!(self, KeyCmp::Default)
     }
 }
