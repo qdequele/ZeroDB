@@ -256,3 +256,19 @@ fn one_error_type_for_env_txn_and_codecs() {
     let err: zerodb::Error = raw.remap_data_type::<Str>().get(&wtxn, b"k").unwrap_err();
     assert!(matches!(err, zerodb::Error::Decoding(_)));
 }
+
+/// `stat` returns heed's shape: the page size comes from the transaction,
+/// and `non_free_page_size` is the bytes of the used pages (design 05 N3).
+#[test]
+fn stat_has_heeds_shape() {
+    let dir = TempDir::new("stat");
+    let env = open(&dir);
+    let db = filled(&env);
+    let rtxn = env.read_txn().unwrap();
+    let stat = db.stat(&rtxn).unwrap();
+    assert_eq!(stat.page_size, env.page_size());
+    assert_eq!(stat.entries, 5);
+    assert_eq!(stat.depth, 1);
+    assert_eq!(stat.leaf_pages, 1);
+    assert_eq!(stat.non_free_page_size(), env.page_size() as usize);
+}

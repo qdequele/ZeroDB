@@ -193,13 +193,14 @@ impl<KC, DC> Database<KC, DC> {
         self.inner.is_empty(txn)
     }
 
-    /// The database's tree statistics. Page counts are ZeroDB's.
+    /// The database's tree statistics, in heed's shape. Page counts are
+    /// ZeroDB's.
     ///
     /// # Errors
     ///
     /// Engine errors of the read.
     pub fn stat<T: TxnRead>(&self, txn: &T) -> Result<DatabaseStat> {
-        self.inner.stat(txn)
+        Ok(DatabaseStat::from_native(self.inner.stat(txn)?, txn.page_size()))
     }
 
     /// Remove every entry.

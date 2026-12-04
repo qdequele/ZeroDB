@@ -20,6 +20,7 @@
 //!   A handle used in a transaction it is not valid in is refused when used
 //!   (ADR-0024), not at compile time.
 //! - [`Database::put_reserved`] leaves unwritten bytes zeroed (D-015).
+//! - [`DatabaseStat`] has heed's fields, but its page counts are ZeroDB's.
 //! - Write iterators ([`Database::iter_mut`] and its range and prefix forms)
 //!   lend their items: [`RwRange::next`] is an inherent method whose items
 //!   borrow the iterator, so `del_current` and `put_current` are safe and
@@ -51,21 +52,22 @@ mod error;
 mod iter;
 mod reserved;
 mod rw_iter;
+mod stat;
 
 pub use byteorder;
 pub use heed_traits::{BoxedError, BytesDecode, BytesEncode};
 pub use heed_types as types;
 
 pub use zerodb::{
-    CompactionOption, CopyToFile, DatabaseStat, Env, EnvClosingEvent, EnvFlags, EnvInfo,
-    EnvOpenOptions, FileTrust, MdbError, NestedRoTxn, PutFlags, RoTxn, RwTxn, TxnRead,
-    MAX_KEY_SIZE,
+    CompactionOption, CopyToFile, Env, EnvClosingEvent, EnvFlags, EnvInfo, EnvOpenOptions,
+    FileTrust, MdbError, NestedRoTxn, PutFlags, RoTxn, RwTxn, TxnRead, MAX_KEY_SIZE,
 };
 
 pub use database::Database;
 pub use error::{Error, Result};
 pub use iter::{RoIter, RoPrefix, RoRange, RoRevIter, RoRevPrefix, RoRevRange};
 pub use reserved::ReservedSpace;
+pub use stat::DatabaseStat;
 pub use rw_iter::{RwIter, RwPrefix, RwRange, RwRevIter, RwRevPrefix, RwRevRange};
 
 /// A type with no value, for a database whose key or value type is not
