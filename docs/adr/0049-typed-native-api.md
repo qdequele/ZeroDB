@@ -1,0 +1,135 @@
+# ADR-0049: A typed layer over the native API (`zerodb-typed`)
+
+- Status: Proposed, awaiting maintainer approval. A spike is in
+  `crates/zerodb-typed` on branch `qdequele/zerodb-typed-spike`; nothing is in
+  `main`.
+- Related issue: none yet. Consumer: LIRA, an experimental fork of
+  Meilisearch v1.60.0 that moves from heed to ZeroDB's own API (IRBench
+  `docs/lira/05-storage-zerodb-native.md`).
+- Date: 2026-12-04
+
+## Context
+
+ZeroDB has two public surfaces today:
+
+- `zerodb` (re-exporting `zerodb-core`): the native API. Keys and values are
+  byte slices, reads borrow from the map, every read transaction is `Send`,
+  write cursors are safe, and database handles are checked at each use
+  (ADR-0024).
+- `heed-zerodb`: heed 0.22.1's API, typed with heed's codecs, for consumers
+  that swap LMDB through `[patch.crates-io]` (ADR-0003). ADR-0048 proposes a
+  heed 0.23 version of it.
+
+A consumer that wants to leave heed, and so follow ZeroDB's API instead of
+heed's, has only the untyped native API. Meilisearch-derived code (milli and
+its stores hannoy, arroy and cellulite) is written against typed databases:
+`Database<KC, DC>` with `BytesEncode`/`BytesDecode` codecs, `remap_*`,
+typed range and prefix iterators, and `Encoding`/`Decoding` errors. Rewriting
+it against byte slices would touch every storage call; a heed-shaped layer
+would make it a dependency rename plus the places where the native API is
+deliberately different.
+
+The codec traits do not depend on LMDB. `heed-traits` 0.20.0 has no
+dependencies; `heed-types` 0.21.0 depends on `heed-traits`, `byteorder` and
+serde crates. heed 0.22.1 and 0.23.0 both use these exact versions.
+
+CONTRIBUTING rule 5 asks for an ADR for a public API shape, and the
+dependency allowlist permits `heed-traits`, `heed-types` and `byteorder` in
+`heed-zerodb` only (CONTRIBUTING, "No new dependency without an ADR").
+
+This ADR changes no file format, durability rule, GC rule, reader table or
+concurrency protocol: the layer calls the native API only.
+
+## Options
+
+### Option A — a new crate `zerodb-typed` over `zerodb` (proposed)
+
+A thin, safe crate in the workspace:
+
+- re-exports `heed-traits` (`BytesEncode`, `BytesDecode`, `BoxedError`),
+  `heed-types` as `types`, and `byteorder`, exactly as heed does, so codecs
+  written for heed compile unchanged and are the same types;
+- re-exports the native environment and transaction types (`Env`,
+  `EnvOpenOptions`, `RoTxn`, `RwTxn`, `NestedRoTxn`, `TxnRead`, …) without
+  wrapping them;
+- adds `Database<KC, DC>`, a `Copy` handle over `zerodb::Database`, with the
+  typed read, iteration and write methods, `remap_*` and
+  `lazily_decode_data`;
+- adds typed iterators over `RoRange`, with heed's names (`RoIter`,
+  `RoRange`, `RoPrefix`, `RoRevIter`, `RoRevRange`, `RoRevPrefix`);
+- adds `Error` (`Io`, `Mdb`, `Encoding`, `Decoding`, `EnvAlreadyOpened`) and
+  `Result`, the shape of `heed::Error`;
+- adds a `ReservedSpace` writer for `put_reserved`.
+
+Read methods take any `T: TxnRead`, so a write transaction reads through the
+same methods. Database creation and opening are associated functions,
+`Database::create(&env, &mut wtxn, name)` and `Database::open(&env, &txn,
+name)`, over the native `Env::create_database`/`open_database`: no closure,
+no commit token. A handle from an aborted transaction is refused at use, by
+ADR-0024's generation check, not by the type system as heed 0.23's
+`OnCommit` does.
+
+Pros: one byte-level engine, one typed surface owned by ZeroDB that can grow
+(batched reads, prefetch hints, appendable values) without following heed.
+A consumer migrates by renaming its dependency
+(`heed = { package = "zerodb-typed", … }`) and fixing the deliberate
+differences. Cons: a third public surface to document and keep consistent;
+the heed-shaped names can suggest heed semantics where they differ, so the
+differences must be listed.
+
+### Option B — typed methods inside `zerodb`
+
+The same API in the `zerodb` crate behind a feature. Avoids a crate, but
+puts the codec dependencies in the engine's public crate and mixes typed
+and untyped `Database` types in one namespace.
+
+### Option C — consumers keep their own typed layer
+
+Each consumer writes the layer. LIRA's stores (hannoy, arroy, cellulite)
+cannot depend on milli, so each would need its own copy, or a shared crate
+outside ZeroDB. Duplicates Option A without the compatibility tests.
+
+## Decision
+
+Option A, pending approval.
+
+Decisions inside Option A, each open for review:
+
+1. **No lifetime on `Database`.** heed 0.23's `Database<'t, KC, DC>`
+   lifetime exists for its commit-token checks; ADR-0024 makes it
+   unnecessary. Consumers drop `'static` (mechanical).
+2. **No TLS marker.** Native read transactions are always `Send`.
+3. **Read methods are generic over `TxnRead`**, instead of a `RwTxn` that
+   dereferences to `RoTxn`. A consumer function typed `&RoTxn` that is
+   called with a write transaction must become generic. The alternative, a
+   wrapper `RwTxn` with `Deref`, would wrap every native transaction type.
+4. **Mutable iteration** (`iter_mut`, `prefix_iter_mut`, …) is not in the
+   first cut. It belongs to the typed layer and will be built over the safe
+   `RwCursor`, without `unsafe`, as a follow-up of this ADR.
+5. **Same codec versions as heed**, pinned exactly (`=0.20.0`, `=0.21.0`),
+   so the trait types are identical to heed's and to `heed-zerodb`'s.
+
+## Consequences
+
+- The allowlist in CONTRIBUTING extends `heed-traits`, `heed-types` and
+  `byteorder` to `zerodb-typed`.
+- The crate contains no `unsafe`.
+- Tests: the spike's integration tests cover typed get/put, codecs, range,
+  prefix and reverse iteration, remapping, lazy decoding, `put_reserved`,
+  `delete_range`, and reads through a write transaction. Before approval of
+  an implementation beyond the spike: a differential test in
+  `zerodb-oracle` comparing typed results with heed on LMDB for the same
+  operations, and a compile test of LIRA's codec module.
+- `docs/USING.md` gains a section on the typed API and its differences from
+  heed: no lifetime, no TLS marker, no `OnCommit`, run-time handle checks,
+  zero-filled unwritten `put_reserved` bytes (D-015).
+- No SPEC section changes: the layer adds no engine behavior.
+
+## Open questions for human review
+
+1. Option A as a separate crate, or B, in `zerodb`?
+2. Keep a phantom lifetime on `Database` to cut consumer edits?
+3. Should `RwTxn` dereference to a read view (a wrapper type) instead of
+   generic read methods?
+4. Version and publication: does `zerodb-typed` follow `zerodb`'s version
+   (0.2.0) and publish with it?
