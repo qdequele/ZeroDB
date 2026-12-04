@@ -2,7 +2,9 @@
 //!
 //! [`Error`] mirrors `heed::Error`: an [`Error::Io`] wrapper, an [`Error::Mdb`]
 //! LMDB-code variant, and [`Error::EnvAlreadyOpened`] for the same-process
-//! registry (SPEC 04 TXN-51). The `heed-zerodb` adapter maps these 1:1
+//! registry (SPEC 04 TXN-51), plus the codec variants [`Error::Encoding`] and
+//! [`Error::Decoding`] that only the typed layer returns (ADR-0049 decision
+//! 6). The `heed-zerodb` adapter maps these 1:1
 //! onto `heed::Error`; the public `zerodb` crate re-exports them
 //! verbatim.
 //!
@@ -28,7 +30,21 @@ pub enum Error {
     /// canonical path (SPEC 04 TXN-51; heed `Error::EnvAlreadyOpened`).
     #[error("environment already opened for this path in this process")]
     EnvAlreadyOpened,
+
+    /// A key or value codec failed to encode. The engine never returns it:
+    /// the typed layer (`zerodb-typed`, ADR-0049) does, so that one error
+    /// type covers both the engine and the codecs, as `heed::Error` does.
+    #[error("error while encoding: {0}")]
+    Encoding(BoxedError),
+
+    /// A key or value codec failed to decode. As [`Error::Encoding`], only
+    /// the typed layer returns it.
+    #[error("error while decoding: {0}")]
+    Decoding(BoxedError),
 }
+
+/// A boxed codec error, the same type as `heed_traits::BoxedError`.
+pub type BoxedError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 /// LMDB-code-shaped errors (`heed::MdbError` subset in the SPEC 00 surface).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

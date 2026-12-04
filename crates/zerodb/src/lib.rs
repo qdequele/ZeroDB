@@ -53,7 +53,7 @@ pub use zerodb_core::env::{
     CommitHook, DurabilityFlags, Env, EnvClosingEvent, EnvInfo, EnvStat, HookPoint, ReaderEntry,
     Snapshot,
 };
-pub use zerodb_core::error::{Error, MdbError, Result};
+pub use zerodb_core::error::{BoxedError, Error, MdbError, Result};
 pub use zerodb_core::nested::NestedRoTxn;
 pub use zerodb_core::page::geometry::MAX_MAP_SIZE;
 pub use zerodb_core::page::{FileTrust, MAX_KEY_SIZE};
