@@ -200,7 +200,10 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// Engine errors of the read.
     pub fn stat<T: TxnRead>(&self, txn: &T) -> Result<DatabaseStat> {
-        Ok(DatabaseStat::from_native(self.inner.stat(txn)?, txn.page_size()))
+        Ok(DatabaseStat::from_native(
+            self.inner.stat(txn)?,
+            txn.page_size(),
+        ))
     }
 
     /// Remove every entry.

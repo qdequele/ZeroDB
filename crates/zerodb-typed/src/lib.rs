@@ -60,15 +60,16 @@ pub use heed_types as types;
 
 pub use zerodb::{
     CompactionOption, CopyToFile, Env, EnvClosingEvent, EnvFlags, EnvInfo, EnvOpenOptions,
-    FileTrust, MdbError, NestedRoTxn, PutFlags, RoTxn, RwTxn, TxnRead, MAX_KEY_SIZE,
+    FileTrust, MdbError, NestedRoTxn, PutFlags, RoTxn, RwTxn, TxnRead, DATA_FILE_NAME,
+    LOCK_FILE_NAME, MAX_KEY_SIZE,
 };
 
 pub use database::Database;
 pub use error::{Error, Result};
 pub use iter::{RoIter, RoPrefix, RoRange, RoRevIter, RoRevPrefix, RoRevRange};
 pub use reserved::ReservedSpace;
-pub use stat::DatabaseStat;
 pub use rw_iter::{RwIter, RwPrefix, RwRange, RwRevIter, RwRevPrefix, RwRevRange};
+pub use stat::DatabaseStat;
 
 /// A type with no value, for a database whose key or value type is not
 /// fixed: remap it before use, as with heed's `Unspecified`.
