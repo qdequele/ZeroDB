@@ -402,7 +402,12 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// [`Error::Encoding`], or engine errors such as
     /// [`crate::MdbError::BadValSize`] and [`crate::MdbError::MapFull`].
-    pub fn put<'a>(&self, txn: &mut RwTxn<'_>, key: &'a KC::EItem, data: &'a DC::EItem) -> Result<()>
+    pub fn put<'a>(
+        &self,
+        txn: &mut RwTxn<'_>,
+        key: &'a KC::EItem,
+        data: &'a DC::EItem,
+    ) -> Result<()>
     where
         KC: BytesEncode<'a>,
         DC: BytesEncode<'a>,
