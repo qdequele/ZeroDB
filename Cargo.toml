@@ -5,6 +5,7 @@ members = [
   "crates/zerodb-io",
   "crates/zerodb",
   "crates/heed-zerodb",
+  "crates/zerodb-typed",
   "crates/zerodb-tools",
   "crates/zerodb-oracle",
 ]

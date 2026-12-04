@@ -1,0 +1,27 @@
+# A typed API over ZeroDB's native engine (ADR-0049): heed's codecs and
+# heed-shaped typed databases, without heed's LMDB-specific shapes (no TLS
+# marker, no database lifetime, no commit tokens).
+[package]
+name = "zerodb-typed"
+version = "0.2.0"
+# Spike (ADR-0049 is Proposed): not published.
+publish = false
+description = "Typed databases with heed's codecs over ZeroDB's native API."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+zerodb = { path = "../zerodb", version = "=0.2.0" }
+# heed's codec traits and codecs, at the versions heed 0.22.1 and 0.23.0
+# both use, so a codec written for heed is the same type here (ADR-0049).
+heed-traits = "=0.20.0"
+heed-types = { version = "=0.21.0", default-features = false, features = [
+  "serde-bincode",
+  "serde-json",
+] }
+# Re-exported as `byteorder`, as heed does.
+byteorder = "1.5"
+thiserror.workspace = true
