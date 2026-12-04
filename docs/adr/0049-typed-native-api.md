@@ -57,8 +57,8 @@ A thin, safe crate in the workspace:
   `lazily_decode_data`;
 - adds typed iterators over `RoRange`, with heed's names (`RoIter`,
   `RoRange`, `RoPrefix`, `RoRevIter`, `RoRevRange`, `RoRevPrefix`);
-- adds `Error` (`Io`, `Mdb`, `Encoding`, `Decoding`, `EnvAlreadyOpened`) and
-  `Result`, the shape of `heed::Error`;
+- re-exports `zerodb::Error` as its `Error` (decision 6), with a `Result`
+  alias;
 - adds a `ReservedSpace` writer for `put_reserved`.
 
 Read methods take any `T: TxnRead`, so a write transaction reads through the
@@ -133,6 +133,19 @@ Decisions inside Option A, each open for review:
      value); `ReservedSpace::fill_zeroes` clears what was not written.
 5. **Same codec versions as heed**, pinned exactly (`=0.20.0`, `=0.21.0`),
    so the trait types are identical to heed's and to `heed-zerodb`'s.
+6. **One error type.** `zerodb::Error` gains `Encoding(BoxedError)` and
+   `Decoding(BoxedError)`, which the engine never returns, and the typed
+   layer re-exports it as its `Error`. The native `Env` and transaction
+   methods (`read_txn`, `write_txn`, `commit`, `nested_read_txn`) then
+   return the same type as the typed database methods, so a consumer with
+   one `From<heed::Error>` conversion uses `?` on both, as with heed. With
+   two error types, `?` on `env.read_txn()` in a function returning a
+   consumer error needs two conversions and does not compile: the hannoy
+   port hit it (`parallel.rs:26`, `reader.rs:650`), and LIRA has about 190
+   such calls (96 `read_txn()?`, 50 `write_txn()?`, 42 `commit()?` in milli,
+   index-scheduler and meilisearch at `94a613c79`). The change adds two
+   variants to a `#[non_exhaustive]` enum; `heed-zerodb` maps them to
+   heed's `Encoding`/`Decoding`.
 
 ## Consequences
 
@@ -158,7 +171,12 @@ Decisions inside Option A, each open for review:
 ## Open questions for human review
 
 1. Option A as a separate crate, or B, in `zerodb`?
-2. Keep a phantom lifetime on `Database` to cut consumer edits?
+2. Keep a phantom lifetime on `Database` to cut consumer edits? The hannoy
+   port kept its own `Database<'t, D>` alias with an unused `'t` (a type
+   alias may ignore a parameter) and `PhantomData<&'e ()>` on `Reader` and
+   `Writer`, so milli's `hannoy::Database<'static, _>` and
+   `hannoy::Reader<'a, D>` compile unchanged. A consumer can make that
+   choice itself; the layer need not carry the lifetime.
 3. Should `RwTxn` dereference to a read view (a wrapper type) instead of
    generic read methods?
 4. Lending `next` (safe writes, no `for`) or heed's `Iterator` with
