@@ -68,7 +68,7 @@ where
     fn next(&mut self) -> Option<Self::Item> {
         Some(match self.inner.next()? {
             Ok((k, v)) => decode_pair::<KC, DC>(k, v),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(e),
         })
     }
 }

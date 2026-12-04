@@ -223,3 +223,36 @@ fn nested_readers_and_send() {
     drop(children);
     wtxn.abort();
 }
+
+/// One error type for the environment, the transactions and the typed
+/// databases: a consumer with a single `From<zerodb_typed::Error>` can use
+/// `?` on all of them, as with heed (hannoy and milli rely on this).
+#[test]
+fn one_error_type_for_env_txn_and_codecs() {
+    #[derive(Debug)]
+    struct ConsumerError(#[allow(dead_code)] Error);
+    impl From<Error> for ConsumerError {
+        fn from(e: Error) -> Self {
+            ConsumerError(e)
+        }
+    }
+
+    fn run(env: &Env) -> Result<Option<u32>, ConsumerError> {
+        let mut wtxn = env.write_txn()?;
+        let db: Database<Str, U32<BE>> = Database::create(env, &mut wtxn, Some("e"))?;
+        db.put(&mut wtxn, "k", &7)?;
+        wtxn.commit()?;
+        let rtxn = env.read_txn()?;
+        Ok(db.get(&rtxn, "k")?)
+    }
+
+    let dir = TempDir::new("one-error");
+    let env = open(&dir);
+    assert_eq!(run(&env).unwrap(), Some(7));
+    // A codec failure is a variant of the same type.
+    let mut wtxn = env.write_txn().unwrap();
+    let raw: Database<Bytes, Bytes> = Database::create(&env, &mut wtxn, Some("raw2")).unwrap();
+    raw.put(&mut wtxn, b"k", b"\xff").unwrap();
+    let err: zerodb::Error = raw.remap_data_type::<Str>().get(&wtxn, b"k").unwrap_err();
+    assert!(matches!(err, zerodb::Error::Decoding(_)));
+}

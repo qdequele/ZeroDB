@@ -181,7 +181,7 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// Engine errors of the read.
     pub fn len<T: TxnRead>(&self, txn: &T) -> Result<u64> {
-        Ok(self.inner.len(txn)?)
+        self.inner.len(txn)
     }
 
     /// Whether the database has no entry.
@@ -190,7 +190,7 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// Engine errors of the read.
     pub fn is_empty<T: TxnRead>(&self, txn: &T) -> Result<bool> {
-        Ok(self.inner.is_empty(txn)?)
+        self.inner.is_empty(txn)
     }
 
     /// The database's tree statistics. Page counts are ZeroDB's.
@@ -199,7 +199,7 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// Engine errors of the read.
     pub fn stat<T: TxnRead>(&self, txn: &T) -> Result<DatabaseStat> {
-        Ok(self.inner.stat(txn)?)
+        self.inner.stat(txn)
     }
 
     /// Remove every entry.
@@ -208,7 +208,7 @@ impl<KC, DC> Database<KC, DC> {
     ///
     /// Engine errors of the write.
     pub fn clear(&self, txn: &mut RwTxn<'_>) -> Result<()> {
-        Ok(self.inner.clear(txn)?)
+        self.inner.clear(txn)
     }
 
     /// The value of `key`.
@@ -577,7 +577,7 @@ impl<KC, DC> Database<KC, DC> {
     {
         let k = encode_key::<KC>(key)?;
         let v = DC::bytes_encode(data).map_err(Error::Encoding)?;
-        Ok(self.inner.put_with_flags(txn, flags, &k, &v)?)
+        self.inner.put_with_flags(txn, flags, &k, &v)
     }
 
     /// Reserve `data_size` bytes for the value of `key` and let `write_func`
@@ -617,7 +617,7 @@ impl<KC, DC> Database<KC, DC> {
         KC: BytesEncode<'a>,
     {
         let k = encode_key::<KC>(key)?;
-        Ok(self.inner.delete(txn, &k)?)
+        self.inner.delete(txn, &k)
     }
 
     /// Delete every entry whose key is in `range`; how many were deleted.

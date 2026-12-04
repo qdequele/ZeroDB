@@ -151,7 +151,7 @@ impl<'t, 'env, KC, DC> RwRange<'t, 'env, KC, DC> {
         };
         self.on_entry = false;
         let (k, v) = match res {
-            Err(e) => return Some(Err(e.into())),
+            Err(e) => return Some(Err(e)),
             Ok(None) => return None,
             Ok(Some(kv)) => kv,
         };
@@ -214,7 +214,7 @@ impl<'t, 'env, KC, DC> RwRange<'t, 'env, KC, DC> {
             return Ok(false);
         }
         self.on_entry = false;
-        Ok(self.cursor.del_current()?)
+        self.cursor.del_current()
     }
 
     /// Write `key` with `data` and leave the iterator on `key`. Used with the
