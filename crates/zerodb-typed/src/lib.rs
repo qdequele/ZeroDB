@@ -47,16 +47,17 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod codec;
 mod database;
 mod error;
 mod iter;
 mod reserved;
 mod rw_iter;
 mod stat;
+pub mod types;
 
 pub use byteorder;
-pub use heed_traits::{BoxedError, BytesDecode, BytesEncode};
-pub use heed_types as types;
+pub use codec::{BoxedError, BytesDecode, BytesEncode};
 
 pub use zerodb::{
     CompactionOption, CopyToFile, Env, EnvClosingEvent, EnvFlags, EnvInfo, EnvOpenOptions,

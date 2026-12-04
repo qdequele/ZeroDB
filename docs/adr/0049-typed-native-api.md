@@ -46,9 +46,9 @@ concurrency protocol: the layer calls the native API only.
 
 A thin, safe crate in the workspace:
 
-- re-exports `heed-traits` (`BytesEncode`, `BytesDecode`, `BoxedError`),
-  `heed-types` as `types`, and `byteorder`, exactly as heed does, so codecs
-  written for heed compile unchanged and are the same types;
+- provides heed's codec traits (`BytesEncode`, `BytesDecode`, `BoxedError`)
+  and codecs (`types`), and re-exports `byteorder`, at the same paths as
+  heed, so codecs written for heed compile unchanged (decision 5);
 - re-exports the native environment and transaction types (`Env`,
   `EnvOpenOptions`, `RoTxn`, `RwTxn`, `NestedRoTxn`, `TxnRead`, …) without
   wrapping them;
@@ -131,8 +131,20 @@ Decisions inside Option A, each open for review:
    - A same-size reserved overwrite through the iterator starts from the
      old bytes, not zeroes (the native `put_reserved` of an existing inline
      value); `ReservedSpace::fill_zeroes` clears what was not written.
-5. **Same codec versions as heed**, pinned exactly (`=0.20.0`, `=0.21.0`),
-   so the trait types are identical to heed's and to `heed-zerodb`'s.
+5. **The codecs are part of the crate.** `src/codec.rs` and `src/types/`
+   are copies of `heed-traits` 0.20.0 (the two codec traits and
+   `BoxedError`, without the comparator traits, which the layer does not
+   use) and `heed-types` 0.21.0 (without `SerdeRmp`), under heed's MIT
+   license (`LICENSE-MIT-codecs`). A consumer then depends on no crate of
+   heed's, and its code need not name heed (LIRA's case). The copies differ
+   from heed in one place: `SerdeJson` and `SerdeBincode` hold
+   `PhantomData<fn() -> T>`, which is `Send` and `Sync`, in place of heed's
+   `unsafe impl Send/Sync`, so the crate keeps no `unsafe`. The cost: a
+   codec implemented against `heed-traits` is not a codec of this crate
+   (nor of `heed-zerodb`, which keeps `heed-traits`), so a consumer moves
+   its codec impls to these traits. This supersedes the first version of
+   this decision, which re-exported `heed-traits` and `heed-types` pinned to
+   `=0.20.0` and `=0.21.0`.
 6. **One error type.** `zerodb::Error` gains `Encoding(BoxedError)` and
    `Decoding(BoxedError)`, which the engine never returns, and the typed
    layer re-exports it as its `Error`. The native `Env` and transaction
@@ -149,8 +161,10 @@ Decisions inside Option A, each open for review:
 
 ## Consequences
 
-- The allowlist in CONTRIBUTING extends `heed-traits`, `heed-types` and
-  `byteorder` to `zerodb-typed`.
+- The allowlist in CONTRIBUTING extends `byteorder` to `zerodb-typed`, and
+  adds `serde`, `serde_json` and `bincode` in `zerodb-typed` only, behind the
+  `serde-json` and `serde-bincode` features (both default), for the copied
+  codecs (decision 5).
 - The crate contains no `unsafe`.
 - Tests: the spike's integration tests cover typed get/put, codecs, range,
   prefix and reverse iteration, remapping, lazy decoding, `put_reserved`,

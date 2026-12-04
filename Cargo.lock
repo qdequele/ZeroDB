@@ -1517,9 +1517,10 @@ dependencies = [
 name = "zerodb-typed"
 version = "0.2.0"
 dependencies = [
+ "bincode",
  "byteorder",
- "heed-traits",
- "heed-types",
+ "serde",
+ "serde_json",
  "thiserror",
  "zerodb",
 ]

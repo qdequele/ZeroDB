@@ -15,13 +15,16 @@ authors.workspace = true
 
 [dependencies]
 zerodb = { path = "../zerodb", version = "=0.2.0" }
-# heed's codec traits and codecs, at the versions heed 0.22.1 and 0.23.0
-# both use, so a codec written for heed is the same type here (ADR-0049).
-heed-traits = "=0.20.0"
-heed-types = { version = "=0.21.0", default-features = false, features = [
-  "serde-bincode",
-  "serde-json",
-] }
+# The codecs (src/types/) serialize with these. They were heed-types'
+# dependencies; the codecs are now part of this crate (ADR-0049 decision 5).
+serde = { version = "1.0.215", optional = true }
+serde_json = { version = "1.0.133", optional = true }
+bincode = { version = "1.3.3", optional = true }
 # Re-exported as `byteorder`, as heed does.
 byteorder = "1.5"
 thiserror.workspace = true
+
+[features]
+default = ["serde-bincode", "serde-json"]
+serde-bincode = ["dep:serde", "dep:bincode"]
+serde-json = ["dep:serde", "dep:serde_json"]
