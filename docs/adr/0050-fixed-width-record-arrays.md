@@ -254,8 +254,11 @@ What this changes:
   at a multiple of that size within the page, keep both at a dense stride.
   Today's chunk puts its records 64 bytes into the page (32-byte overflow
   header, 32-byte bitmap area), so even 128-byte records would need that start
-  padded to 128. A dense stride of any other size crosses pages, and
-  page-aware padding costs density in proportion. Chunking pays most where
+  padded to 128. For other strides, whether and how often a record crosses a
+  4 KiB boundary depends on the stride, the start offset and the chunk's
+  length; for kilobyte-sized vector records at 64 per chunk most records cross
+  (three in four at 768 dimensions), and page-aware padding to avoid it costs
+  density in proportion. Chunking pays most where
   the item layout wastes most: 1,024 dimensions, and inline values in
   half-full leaves.
 
