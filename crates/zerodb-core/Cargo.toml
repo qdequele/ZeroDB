@@ -29,9 +29,12 @@ proptest.workspace = true
 zerodb-io = { path = "../zerodb-io", features = ["test-backing"] }
 
 [lints.rust]
-# `cfg(loom)` is set externally by the `just loom` recipe (ADR-0006), and
-# `cfg(zerodb_save_draw_rounds)` by the `just save-no-draw` recipe (ADR-0044).
+# `cfg(loom)` is set externally by the `just loom` recipe (ADR-0006),
+# `cfg(zerodb_save_draw_rounds)` by the `just save-no-draw` recipe (ADR-0044),
+# and `cfg(zerodb_page_trace)` by `just page-trace` and by builds that measure
+# page accesses.
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(loom)",
+    "cfg(zerodb_page_trace)",
     'cfg(zerodb_save_draw_rounds, values("0", "1"))',
 ] }

@@ -58,6 +58,10 @@ pub mod error;
 pub(crate) mod handles;
 pub mod nested;
 pub mod page;
+/// Page access tracing; only under `--cfg zerodb_page_trace`.
+#[cfg(zerodb_page_trace)]
+#[doc(hidden)]
+pub mod page_trace;
 pub(crate) mod readers;
 pub mod rotxn;
 pub mod rwtxn;
