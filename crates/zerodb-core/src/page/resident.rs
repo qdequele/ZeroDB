@@ -1,5 +1,5 @@
 //! [`Residency`]: which fetch units of a lazily filled region hold their
-//! bytes (ADR-0050, spike).
+//! bytes (ADR-0052, spike).
 //!
 //! A lazy backing maps a region whose bytes arrive on demand. The region is
 //! cut into fetch units of a power-of-two size. A unit is *resident* once
@@ -17,12 +17,12 @@
 //!
 //! This spike fills units on the reading thread, one at a time under one
 //! lock, which is enough for every reader that needs a unit to share one
-//! fill. Fetching in parallel and prefetch are later steps of ADR-0050.
+//! fill. Fetching in parallel and prefetch are later steps of ADR-0052.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-/// Stores the bytes of one fetch unit into the region (ADR-0050).
+/// Stores the bytes of one fetch unit into the region (ADR-0052).
 pub trait UnitSource: Send + Sync {
     /// Make unit `unit` resident: store the bytes at
     /// `[unit * unit_bytes, (unit + 1) * unit_bytes)` (clipped to the

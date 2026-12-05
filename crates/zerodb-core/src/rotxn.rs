@@ -44,7 +44,7 @@ use std::cmp::Ordering;
 /// reached during a read means the store is not a valid zerodb file
 /// (SPEC 00 row 56); for a builder/write-path-produced tree this never fires.
 ///
-/// A failed fetch of a region filled on demand (ADR-0050) is not corruption:
+/// A failed fetch of a region filled on demand (ADR-0052) is not corruption:
 /// it is an I/O error of that kind.
 pub(crate) fn map_page_err(e: PageError) -> Error {
     match e {

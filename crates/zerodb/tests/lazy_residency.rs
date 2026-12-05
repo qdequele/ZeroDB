@@ -1,4 +1,4 @@
-//! A read-only environment over a region filled on demand (ADR-0050,
+//! A read-only environment over a region filled on demand (ADR-0052,
 //! spike): the image is written by a normal environment, then opened over a
 //! heap region that starts empty except for the meta pages. Every read must
 //! return what the image holds, fill only the fetch units it touches, and

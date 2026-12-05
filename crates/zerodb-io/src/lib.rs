@@ -121,6 +121,8 @@ impl DataFile {
         if self.random_access {
             mapping.advise_random()?;
         }
+        #[cfg(zerodb_page_trace)]
+        zerodb_core::page_trace::mapped(mapping.pages().as_ptr(), len, &self.path);
         Ok(mapping)
     }
 

@@ -1,4 +1,4 @@
-# ADR-0050: A lazy backing: pages fetched on demand, with asynchronous prefetch
+# ADR-0052: A lazy backing: pages fetched on demand, with asynchronous prefetch
 
 - Status: Draft, awaiting approval. Nothing is implemented.
 - Related: [LIRA design 09](https://github.com/meilisearch/irbench/pull/17)

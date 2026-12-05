@@ -340,7 +340,7 @@ pub enum PageError {
     #[error("tree descent deeper than the recorded depth (cycle or corrupt depth)")]
     TreeTooDeep,
 
-    /// A page of a region filled on demand (ADR-0050) could not be made
+    /// A page of a region filled on demand (ADR-0052) could not be made
     /// resident: its fetch failed. Not corruption; a later read may succeed.
     #[error("page {pgno} could not be fetched: {kind}")]
     FetchFailed {

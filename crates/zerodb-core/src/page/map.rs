@@ -30,7 +30,7 @@ use super::Residency;
 /// valid for `'a`. It holds a pointer and a length, not a reference, so
 /// holding or copying it asserts nothing about bytes it does not lend.
 ///
-/// A region filled on demand (ADR-0050) also carries its [`Residency`]: the
+/// A region filled on demand (ADR-0052) also carries its [`Residency`]: the
 /// read path makes the units it reads resident before it borrows them
 /// ([`MapPages::ensure_resident`]).
 #[derive(Clone, Copy)]

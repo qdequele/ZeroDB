@@ -47,6 +47,19 @@ sanitize SANITIZER:
 loom:
     RUSTFLAGS="--cfg loom" CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test -p zerodb-core --lib --release loom_
 
+# Page access tracing (`--cfg zerodb_page_trace`): the engine's tests with the
+# hooks compiled in, then the test that checks the trace file. Builds that
+# measure page accesses set the same cfg and ZERODB_PAGE_TRACE.
+page-trace:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_TARGET_DIR=target-page-trace
+    export RUSTFLAGS="--cfg zerodb_page_trace"
+    cargo test -p zerodb-core -p zerodb-io -p zerodb -- --skip reads_are_traced_against_their_mapping
+    trace="$CARGO_TARGET_DIR/page-trace-test.log"
+    rm -f "$trace"
+    ZERODB_PAGE_TRACE="$PWD/$trace" cargo test -p zerodb --test page_trace
+
 # The free-list save with its pool draws cut off from the first round, then
 # after one round (ADR-0044, SPEC 05 GC-13a), over the engine's tests and the
 # crash smoke. The two skipped tests assert a file size and page numbers that

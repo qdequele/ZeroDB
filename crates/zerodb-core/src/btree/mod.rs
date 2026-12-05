@@ -198,13 +198,16 @@ fn map_pages(
     }
     // `avail * ps <= map.len() - base`, so neither overflows.
     let len = avail as usize * ps;
-    // A region filled on demand lends only resident bytes (ADR-0050).
+    // A region filled on demand lends only resident bytes (ADR-0052).
     map.ensure_resident(base, len)
         .map_err(|e| PageError::FetchFailed {
             pgno,
             kind: e.kind(),
         })?;
-    map.get(base, len).ok_or(too_small)
+    let bytes = map.get(base, len).ok_or(too_small)?;
+    #[cfg(zerodb_page_trace)]
+    crate::page_trace::pages_read(map.as_ptr(), pgno, avail, psize);
+    Ok(bytes)
 }
 
 /// The leaf view of `pgno` from `src`. A memo hit on a map page skips the
