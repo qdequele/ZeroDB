@@ -2,8 +2,10 @@
 
 - Date: 2026-12-05
 - Questions: with nothing cached, does storing hannoy-shaped vectors 64 to a
-  value (ADR-0050 Option B) make random vector reads cheaper? Does a vector's
-  byte alignment change the cost of a distance on server cores?
+  value (ADR-0050 Option B) make random vector reads cheaper? Once the cache
+  has settled on a data set larger than memory, does chunking's density pay
+  for its dearer misses? Does a vector's byte alignment change the cost of a
+  distance on server cores?
 - Hosts, eu-west-1, Ubuntu 24.04, Linux 7.0.0-1018-aws, 4 KiB OS pages,
   launched for these runs:
   - AWS `c8g.xlarge` (Graviton4, Neoverse-V2, 4 vCPU, 8 GiB), one EBS gp3
@@ -11,8 +13,9 @@
     alignment on aarch64.
   - AWS `c7i.xlarge` (Xeon Platinum 8488C, Sapphire Rapids, 4 vCPU, 8 GiB):
     alignment on x86-64.
-- Rust 1.100.1. Commit `36d1c16` (the `vector-align` fix below) plus nothing
-  else.
+- Rust 1.100.1. Commit `36d1c16` (the `vector-align` fix below) for the cold
+  and alignment runs; `d48296c` (Zipf reads, interval lines, `steady.sh`) for
+  the steady-state run, on a second `c8g.xlarge` launched the same way.
 - Companion report, same spikes on an Apple M6 laptop, warm cache:
   [2026-12-05-vector-layout-macos.md](2026-12-05-vector-layout-macos.md).
 
@@ -38,6 +41,16 @@ from whatever the read phase left cached.
 A first run the same day also had LMDB, without the disk counters. Its LMDB
 read ratios matched ZeroDB's: chunk ÷ item gets 0.71× at 768 dimensions and
 0.94× at 1,024.
+
+Steady state: `KVC_DEVICE=nvme0n1 ./steady.sh`. The same records, ZeroDB at
+4 KiB pages. Each read phase starts after a page-cache drop, in a cgroup
+limited to 1 GiB (768 dimensions) or 1.5 GiB (1,024 dimensions), no swap, with
+4 reader threads doing single-record gets, for 300 s unmeasured and then 60 s
+measured. Reads are uniform, or Zipf with exponent 0.99 over a fixed random
+order of the records, so the popular records are scattered over the file
+rather than packed in a few chunks. An interval line every 30 s shows the hit
+rate settling: disk reads per record change by less than 5 % from 180 s on, in
+every case.
 
 Alignment: x86-64 built twice, for `x86-64-v3` (AVX2, the path hannoy's x86
 kernels take; the binary uses 256-bit `ymm` loads) and for the default target
@@ -68,6 +81,13 @@ come from the fixed bench.
   same memory. This run, uniform random reads over a data set 1.5 to 3.8
   times the memory limit, starting cold for 30 s, measures the miss cost, not
   that steady state.
+- **Steady state: chunking wins at 1,024 dimensions and loses at 768.** With
+  the cache settled, chunked gets are 2.6× (uniform) and 2.4× (Zipf) as fast
+  at 1,024 dimensions, and 0.87× and 0.69× at 768. The cache holds 49 % more
+  records at 1,024 and only 24 % more at 768, which does not make up for the
+  1.88 pages a 768-dimension chunked miss reads. Disk reads per record follow
+  `(1 − memory ÷ file size) × pages read per miss` within 10 % (uniform), so
+  the winner for another record size can be estimated without a run.
 - **Updates of chunks read the chunk.** A chunk update not in cache reads 32
   to 55 pages from disk per record, at 33 to 55 records/s; item updates read
   nothing and run at 20,000 to 89,000 records/s.
@@ -93,6 +113,29 @@ come from the fixed bench.
 
 A get waits on one disk read at a time (one thread, about 0.57 ms per read on
 gp3), so gets/s follow the disk reads per record.
+
+## Steady state (Graviton4, ZeroDB 4 KiB pages, 4 reader threads)
+
+Measured over 60 s after 300 s of reads from a cold start under the memory
+limit.
+
+| Dims | Memory limit | Reads | Gets/s, item | Gets/s, chunk | Chunk ÷ item | Disk reads per record, item | chunk |
+|---:|---:|---|---:|---:|---:|---:|---:|
+| 768 | 1 GiB | uniform | 6,083 | 5,288 | 0.87× | 0.493 | 0.567 |
+| 768 | 1 GiB | Zipf 0.99 | 31,399 | 21,770 | 0.69× | 0.096 | 0.138 |
+| 1024 | 1.5 GiB | uniform | 2,433 | 6,412 | 2.64× | 1.233 | 0.468 |
+| 1024 | 1.5 GiB | Zipf 0.99 | 11,464 | 27,987 | 2.44× | 0.262 | 0.107 |
+
+The file sizes are those of the cold run (768: 1,966 and 1,496 MiB; 1,024:
+3,919 and 1,984 MiB). With uniform reads the expected disk reads per record
+are the share of the file that cannot be cached times the pages a miss reads:
+768 item 0.48 × 1.01 = 0.49, chunk 0.32 × 1.88 = 0.59; 1,024 item
+0.61 × 2.09 = 1.27, chunk 0.23 × 2.24 = 0.51. The measured values are within
+10 %. Zipf reads keep the popular records cached and shrink every miss rate,
+but not the ratio between layouts.
+
+Disk reads to settle: 768 dimensions in 150 s for both layouts; 1,024 in
+150 s (item) and 180 s (chunk), which starts from a larger cacheable share.
 
 ## Updates after the cold read phases (no memory limit)
 
@@ -158,10 +201,11 @@ search over a cached index sits between the two.
 
 ## What is not measured
 
-- The steady state of a data set somewhat larger than memory, where chunking's
-  density should raise the cache hit rate: a long run at a fixed memory limit
-  until the hit rate settles, with hannoy's non-uniform access (upper layers
-  and entry points are read far more often).
+- hannoy's own access pattern. The steady-state run uses uniform and Zipf
+  reads of single records; a hannoy search reads its graph's upper layers and
+  entry points far more often, and links as well as vectors.
+- Other page sizes: at 16 KiB ZeroDB pages, five 768-dimension records fit a
+  page without crossing (94 % of it), which may change the 768 result.
 - A chunk stride that never crosses a page (one 768-dimension record per
   4 KiB page), which would give back the item layout's density.
 - Alignment inside a real hannoy search rather than a kernel loop.

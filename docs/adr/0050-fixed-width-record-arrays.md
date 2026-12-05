@@ -6,8 +6,10 @@
   [benches/results/2026-12-05-vector-layout-macos.md](../../benches/results/2026-12-05-vector-layout-macos.md),
   and cold on Graviton4,
   [benches/results/2026-12-05-vector-layout-ec2.md](../../benches/results/2026-12-05-vector-layout-ec2.md);
-  summarized under "Spike results" below. Chunking wins warm and loses cold
-  at 768 dimensions; the steady state between the two is not measured yet.
+  summarized under "Spike results" below. Chunking wins warm; once the cache
+  settles on a data set larger than memory it wins at 1,024 dimensions
+  (2.4–2.6×) and loses at 768 (0.69–0.87×): it pays only where the item
+  layout wastes space.
 - Related: ADR-0011 (DUPSORT/DUPFIXED, parked; `P_LEAF2` and `leaf2_ksize`
   are reserved for it), ADR-0012 (prefetch hints, the hannoy consumer),
   ADR-0049 (typed native API), ADR-0051 (aligned values), ADR-0002 §D8 and
@@ -179,8 +181,10 @@ unless the spike shows the remaining descent matters.**
 2. **If chunking wins clearly on cold reads**, decide where it lives (open
    question 1). Write that decision as an amendment here.
    The cold run (2026-12-05) did not show that: chunking costs a miss more at
-   768 dimensions and the same at 1,024. The choice waits on the steady-state
-   run below.
+   768 dimensions and the same at 1,024. The steady-state run shows a clear
+   win only where the item layout wastes pages (1,024 dimensions at 4 KiB
+   pages), and a loss where it does not (768). So chunking, wherever it lives,
+   must be chosen per record size, not always on: open question 7.
 3. **Option D is reconsidered only** if, with chunking in place, profiles show
    the descent of the chunk tree as a significant share of a hannoy search.
 
@@ -249,10 +253,35 @@ What this changes:
   6,149 bytes in 8 KiB) keeps both. Chunking pays most where the item layout
   wastes most: 1,024 dimensions, and inline values in half-full leaves.
 
-Still owed: a steady-state run, a data set somewhat larger than memory read
-long enough for the hit rate to settle, ideally with hannoy's own access
-pattern (its upper layers and entry points are read far more often than
-uniform).
+### Steady state (Graviton4, ZeroDB 4 KiB pages, cache settled)
+
+300 s of reads from a cold start under a memory limit below both file sizes
+(1 GiB at 768 dimensions, 1.5 GiB at 1,024), then 60 s measured, 4 threads.
+
+| | Item layout | Chunk layout |
+|---|---|---|
+| 768 dimensions, uniform | 6,083 gets/s, 0.49 disk reads per record | 5,288 (0.87×), 0.57 |
+| 768 dimensions, Zipf 0.99 | 31,399, 0.096 | 21,770 (0.69×), 0.138 |
+| 1,024 dimensions, uniform | 2,433, 1.23 | 6,412 (2.64×), 0.47 |
+| 1,024 dimensions, Zipf 0.99 | 11,464, 0.26 | 27,987 (2.44×), 0.11 |
+
+What this settles:
+
+- **Chunking pays exactly where the item layout wastes pages.** A
+  1,024-dimension record (4,101 bytes) takes two 4 KiB overflow pages in the
+  item layout, so chunks cache 49 % more records and win 2.4–2.6×. A
+  768-dimension record fills 75 % of one page; chunks cache only 24 % more and
+  each miss reads 1.88 pages, so they lose.
+- **A skewed workload does not change the winner**: Zipf reads cut every miss
+  rate, by the same factor for both layouts.
+- **The winner can be estimated from the geometry.** With uniform reads,
+  disk reads per record are `(1 − memory ÷ file size) × pages read per miss`
+  within 10 % in all four cases, so a consumer can pick the layout per record
+  size and page size from file sizes it can compute.
+
+Still unmeasured: hannoy's own access pattern (graph layers and links as well
+as vectors), and 16 KiB pages, where five 768-dimension records fit a page
+without crossing.
 
 ## Consequences
 
@@ -287,3 +316,7 @@ uniform).
    some density for one disk read per miss? At 768 dimensions that gives the
    item layout's density; it matters for the dimension counts whose record
    size does not divide the page.
+7. Given the steady-state result, should the layout be chosen per index from
+   the record and page sizes (chunk when an item wastes a large share of its
+   pages, as at 1,024 dimensions on 4 KiB pages; items otherwise), and who
+   makes that choice: hannoy at index creation, or ZeroDB under Option C?

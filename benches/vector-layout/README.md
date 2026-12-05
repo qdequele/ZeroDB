@@ -73,3 +73,10 @@ use; the default target gives SSE2.
 
 `COLD=1` runs record disk reads per phase when `KVC_DEVICE` names the data
 set's block device (for example `KVC_DEVICE=nvme0n1`).
+
+`steady.sh` (Linux, passwordless sudo) measures the steady state instead: for
+each `dims:memory-limit` case it loads both layouts, then reads each for
+`WARMUP` seconds unmeasured and `SECS` measured, from a cold start under that
+memory limit, uniformly and with Zipf-distributed ids (`--zipf`, popular
+records scattered over the file). `--interval` lines show when the disk reads
+per record stop changing; set `KVC_DEVICE` to get them.
