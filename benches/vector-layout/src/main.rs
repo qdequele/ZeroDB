@@ -23,6 +23,13 @@
 //!   reading one random record
 //! - `search` as `get`, with `--per-txn` random records per read transaction,
 //!   the shape of one hannoy query
+//!
+//! Reads pick records uniformly, or with `--zipf S` from a Zipf law of
+//! exponent `S` over a fixed random order of the records, so the popular
+//! records are scattered over the file and not packed in a few chunks. With
+//! `--interval S` a read phase also writes one `interval` line every `S`
+//! seconds (records read and device reads in that interval), to show when a
+//! cache-limited run reaches its steady state.
 //! - `update` one thread overwrites `--batch` random records per commit
 //!
 //! A read returns after it has read every byte of the record, and only those
@@ -34,7 +41,7 @@ mod stats;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use stats::{Histogram, Rng, Values};
@@ -239,13 +246,17 @@ struct Args {
     map_gib: u64,
     label: String,
     out: Option<PathBuf>,
+    /// Zipf exponent of the read distribution; 0 is uniform.
+    zipf: f64,
+    interval: u64,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: vector-layout <load|get|search|update> --engine <lmdb|zerodb> --layout <item|chunk> --dir <path>\n\
          \x20 [--records N] [--dims D] [--chunk C] [--threads T] [--seconds S] [--warmup S]\n\
-         \x20 [--batch K] [--per-txn P] [--page-kib K] [--read-ahead] [--map-gib G] [--label X] [--out FILE]"
+         \x20 [--batch K] [--per-txn P] [--page-kib K] [--read-ahead] [--map-gib G] [--label X] [--out FILE]\n\
+         \x20 [--zipf S] [--interval S]"
     );
     std::process::exit(2)
 }
@@ -271,6 +282,8 @@ fn parse() -> Args {
         map_gib: 256,
         label: String::new(),
         out: None,
+        zipf: 0.0,
+        interval: 0,
     };
     while let Some(flag) = it.next() {
         if flag == "--read-ahead" {
@@ -278,7 +291,11 @@ fn parse() -> Args {
             continue;
         }
         let v = it.next().unwrap_or_else(|| usage());
-        let num = || v.replace('_', "").parse::<u64>().unwrap_or_else(|_| usage());
+        let num = || {
+            v.replace('_', "")
+                .parse::<u64>()
+                .unwrap_or_else(|_| usage())
+        };
         match flag.as_str() {
             "--engine" => a.engine = v.clone(),
             "--layout" => {
@@ -301,6 +318,8 @@ fn parse() -> Args {
             "--map-gib" => a.map_gib = num(),
             "--label" => a.label = v.clone(),
             "--out" => a.out = Some(PathBuf::from(&v)),
+            "--zipf" => a.zipf = v.parse().unwrap_or_else(|_| usage()),
+            "--interval" => a.interval = num(),
             _ => usage(),
         }
     }
@@ -326,13 +345,77 @@ struct Outcome {
     records_written: u64,
     /// Bytes handed to `put`: what the commits had to write as values.
     value_bytes_written: u64,
+    /// Device reads over the measured part of a read phase (after warm-up).
+    device_reads: Option<(u64, u64)>,
+}
+
+/// The record ids a read phase picks.
+enum Picker {
+    Uniform(u64),
+    /// Cumulative Zipf weights by rank; rank `r` is record `scatter(r)`.
+    Zipf(Vec<f64>),
+}
+
+impl Picker {
+    fn new(records: u64, s: f64) -> Picker {
+        if s == 0.0 {
+            return Picker::Uniform(records);
+        }
+        let mut acc = 0.0;
+        let mut cdf: Vec<f64> = (1..=records)
+            .map(|r| {
+                acc += (r as f64).powf(-s);
+                acc
+            })
+            .collect();
+        for c in &mut cdf {
+            *c /= acc;
+        }
+        Picker::Zipf(cdf)
+    }
+
+    fn pick(&self, rng: &mut Rng) -> u64 {
+        match self {
+            Picker::Uniform(n) => rng.below(*n),
+            Picker::Zipf(cdf) => {
+                let u = (rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+                let rank = cdf.partition_point(|&c| c < u).min(cdf.len() - 1) as u64;
+                scatter(rank, cdf.len() as u64)
+            }
+        }
+    }
+}
+
+/// A fixed bijection of `0..n` that spreads neighbouring ranks over the
+/// whole id range: `rank × m + 7 mod n`, with `m` coprime to `n`.
+fn scatter(rank: u64, n: u64) -> u64 {
+    let mut m = (n as f64 * 0.618_033_988_7) as u64 | 1;
+    while gcd(m, n) != 1 {
+        m += 2;
+    }
+    ((rank as u128 * m as u128 + 7) % n as u128) as u64
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// The writes that store records `ids` with fresh contents (`salt`).
 fn writes_for(g: &Geometry, values: &Values, ids: &[u64], salt: u64, fresh: bool) -> Vec<Write> {
-    let rec = |id: u64| values.get(id.wrapping_mul(0x9e37_79b9).wrapping_add(salt)).to_vec();
+    let rec = |id: u64| {
+        values
+            .get(id.wrapping_mul(0x9e37_79b9).wrapping_add(salt))
+            .to_vec()
+    };
     match g.layout {
-        Layout::Item => ids.iter().map(|&id| Write::Put(key(id as u32).to_vec(), rec(id))).collect(),
+        Layout::Item => ids
+            .iter()
+            .map(|&id| Write::Put(key(id as u32).to_vec(), rec(id)))
+            .collect(),
         Layout::Chunk => {
             // Group by chunk, in key order.
             let mut by_chunk: std::collections::BTreeMap<u64, Vec<u64>> = Default::default();
@@ -378,12 +461,14 @@ fn value_bytes(g: &Geometry, writes: &[Write]) -> u64 {
 fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outcome {
     let stop = AtomicBool::new(false);
     let measuring = AtomicBool::new(a.warmup == 0);
+    let done = AtomicU64::new(0);
+    let picker = Picker::new(a.records, a.zipf);
     let mut out = Outcome::default();
     let mut start = Instant::now();
     std::thread::scope(|s| {
         let handles: Vec<_> = (0..a.threads)
             .map(|t| {
-                let (stop, measuring) = (&stop, &measuring);
+                let (stop, measuring, done, picker) = (&stop, &measuring, &done, &picker);
                 s.spawn(move || {
                     let mut rng = Rng::new(0x1000 + t as u64);
                     let mut h = Histogram::new();
@@ -394,7 +479,7 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
                     // Relaxed: the flags only need to be seen eventually.
                     while !stop.load(Ordering::Relaxed) {
                         for i in 0..per_op {
-                            ids[i] = rng.below(a.records);
+                            ids[i] = picker.pick(&mut rng);
                             (keys[i], offs[i]) = g.locate(ids[i]);
                         }
                         let t0 = Instant::now();
@@ -408,6 +493,7 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
                             };
                             assert_eq!(touch(rec), g.record);
                         });
+                        done.fetch_add(per_op as u64, Ordering::Relaxed);
                         if measuring.load(Ordering::Relaxed) {
                             h.record(t0.elapsed().as_nanos() as u64);
                             n += per_op as u64;
@@ -417,13 +503,46 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
                 })
             })
             .collect();
+        // Sleep until `until`, writing an interval line every `a.interval`
+        // seconds on the way.
+        let t_begin = Instant::now();
+        let mut last = (Instant::now(), 0u64, stats::device_reads());
+        let mut wait = |until: Instant| loop {
+            let now = Instant::now();
+            if now >= until {
+                return;
+            }
+            if a.interval == 0 {
+                std::thread::sleep(until - now);
+                return;
+            }
+            let next = (last.0 + Duration::from_secs(a.interval)).min(until);
+            std::thread::sleep(next.saturating_duration_since(now));
+            if next - last.0 >= Duration::from_secs(a.interval) {
+                let n = done.load(Ordering::Relaxed);
+                let reads = stats::device_reads();
+                let dt = next.duration_since(last.0).as_secs_f64();
+                let ios = reads.zip(last.2).map(|(r, b)| r.0 - b.0);
+                interval_line(
+                    a,
+                    t_begin.elapsed().as_secs_f64(),
+                    (n - last.1) as f64 / dt,
+                    ios.map(|i| i as f64 / (n - last.1).max(1) as f64),
+                );
+                last = (next, n, reads);
+            }
+        };
         if a.warmup > 0 {
-            std::thread::sleep(Duration::from_secs(a.warmup));
+            wait(Instant::now() + Duration::from_secs(a.warmup));
             measuring.store(true, Ordering::Relaxed);
         }
         start = Instant::now();
-        std::thread::sleep(Duration::from_secs(a.seconds));
+        let reads_start = stats::device_reads();
+        wait(start + Duration::from_secs(a.seconds));
         stop.store(true, Ordering::Relaxed);
+        out.device_reads = reads_start
+            .zip(stats::device_reads())
+            .map(|(b, a)| (a.0 - b.0, a.1 - b.1));
         for h in handles {
             let (h, n) = h.join().expect("reader thread");
             out.reads.merge(&h);
@@ -432,6 +551,36 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
     });
     out.secs = start.elapsed().as_secs_f64();
     out
+}
+
+/// One `interval` line on stdout and in `--out`.
+fn interval_line(a: &Args, t: f64, records_per_sec: f64, ios_per_record: Option<f64>) {
+    let line = format!(
+        "{{\"phase\":\"interval\",\"of\":\"{}\",\"layout\":\"{}\",\"dims\":{},\"zipf\":{},\"label\":\"{}\",\
+         \"t\":{:.1},\"records_read_per_sec\":{:.1},\"device_read_ios_per_record\":{}}}",
+        a.phase,
+        if a.layout == Layout::Item { "item" } else { "chunk" },
+        a.dims,
+        a.zipf,
+        a.label,
+        t,
+        records_per_sec,
+        ios_per_record.map_or("null".to_string(), |v| format!("{v:.3}")),
+    );
+    println!("{line}");
+    append(a, &line);
+}
+
+fn append(a: &Args, line: &str) {
+    if let Some(path) = &a.out {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open --out");
+        writeln!(f, "{line}").expect("write --out");
+    }
 }
 
 fn main() {
@@ -494,23 +643,19 @@ fn main() {
         _ => usage(),
     };
 
-    let device_reads = reads_before
-        .zip(stats::device_reads())
-        .map(|(b, a)| (a.0 - b.0, a.1 - b.1));
+    let device_reads = out.device_reads.or_else(|| {
+        reads_before
+            .zip(stats::device_reads())
+            .map(|(b, a)| (a.0 - b.0, a.1 - b.1))
+    });
     let disk = stats::disk_bytes(&a.dir);
     drop(store);
-    let written = written_before.zip(stats::written_bytes()).map(|(b, a)| a - b);
+    let written = written_before
+        .zip(stats::written_bytes())
+        .map(|(b, a)| a - b);
     let line = report(&a, &g, &out, disk, written, device_reads);
     println!("{line}");
-    if let Some(path) = &a.out {
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .expect("open --out");
-        writeln!(f, "{line}").expect("write --out");
-    }
+    append(&a, &line);
 }
 
 fn report(
@@ -532,9 +677,23 @@ fn report(
         s,
         "{{\"engine\":\"{}\",\"layout\":\"{}\",\"phase\":\"{}\",\"label\":\"{}\",\"records\":{},\
          \"dims\":{},\"record_bytes\":{},\"chunk\":{},\"page_kib\":{},\"read_ahead\":{},\
-         \"threads\":{},\"batch\":{},\"per_txn\":{},\"secs\":{:.3},",
-        a.engine, layout, a.phase, a.label, a.records, a.dims, g.record, a.chunk, a.page_kib,
-        a.read_ahead, a.threads, a.batch, a.per_txn, o.secs
+         \"threads\":{},\"batch\":{},\"per_txn\":{},\"zipf\":{},\"warmup\":{},\"secs\":{:.3},",
+        a.engine,
+        layout,
+        a.phase,
+        a.label,
+        a.records,
+        a.dims,
+        g.record,
+        a.chunk,
+        a.page_kib,
+        a.read_ahead,
+        a.threads,
+        a.batch,
+        a.per_txn,
+        a.zipf,
+        a.warmup,
+        o.secs
     )
     .unwrap();
     write!(

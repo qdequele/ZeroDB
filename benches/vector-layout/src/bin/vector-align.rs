@@ -51,7 +51,8 @@ fn dot_bytes(a: &[u8], b: &[u8]) -> f32 {
     }
     let mut sum: f32 = acc.iter().sum();
     for (x, y) in ra.chunks_exact(4).zip(rb.chunks_exact(4)) {
-        sum += f32::from_ne_bytes(x.try_into().unwrap()) * f32::from_ne_bytes(y.try_into().unwrap());
+        sum +=
+            f32::from_ne_bytes(x.try_into().unwrap()) * f32::from_ne_bytes(y.try_into().unwrap());
     }
     sum
 }
@@ -71,7 +72,8 @@ fn l2_bytes(a: &[u8], b: &[u8]) -> f32 {
     }
     let mut sum: f32 = acc.iter().sum();
     for (x, y) in ra.chunks_exact(4).zip(rb.chunks_exact(4)) {
-        let d = f32::from_ne_bytes(x.try_into().unwrap()) - f32::from_ne_bytes(y.try_into().unwrap());
+        let d =
+            f32::from_ne_bytes(x.try_into().unwrap()) - f32::from_ne_bytes(y.try_into().unwrap());
         sum += d * d;
     }
     sum
@@ -134,7 +136,11 @@ impl Aligned {
             let f = (rng.next() % 2001) as f32 / 1000.0 - 1.0;
             buf.extend_from_slice(&f.to_ne_bytes());
         }
-        assert_eq!(buf.as_ptr() as usize % 64, (64 - base) % 64, "no reallocation");
+        assert_eq!(
+            buf.as_ptr() as usize % 64,
+            (64 - base) % 64,
+            "no reallocation"
+        );
         Aligned { buf, base }
     }
 
@@ -149,7 +155,11 @@ const OFFSETS: [usize; 3] = [0, 4, 5];
 /// warm-up round, so slow drift (frequency, core migration) spreads over all
 /// variants alike instead of landing on whichever ran first. Returns the
 /// samples of each variant.
-fn interleaved<V>(rounds: usize, variants: &[V], mut measure: impl FnMut(&V) -> f64) -> Vec<Vec<f64>> {
+fn interleaved<V>(
+    rounds: usize,
+    variants: &[V],
+    mut measure: impl FnMut(&V) -> f64,
+) -> Vec<Vec<f64>> {
     let mut samples = vec![Vec::with_capacity(rounds); variants.len()];
     for round in 0..=rounds {
         for (i, v) in variants.iter().enumerate() {
@@ -216,7 +226,10 @@ fn main() {
         let len = 4 * dims;
         // Hot: two vectors in L1, at the same offset from a 64-byte boundary.
         let seed = rng.next();
-        let hot: Vec<Aligned> = OFFSETS.iter().map(|&o| Aligned::new(2 * (len + 128), seed, o)).collect();
+        let hot: Vec<Aligned> = OFFSETS
+            .iter()
+            .map(|&o| Aligned::new(2 * (len + 128), seed, o))
+            .collect();
         let iters = 400_000_000 / len;
         let a32: Vec<f32> = (0..dims).map(|i| (i % 7) as f32 * 0.1).collect();
         let b32: Vec<f32> = (0..dims).map(|i| (i % 5) as f32 * 0.1).collect();
@@ -228,7 +241,11 @@ fn main() {
                 .zip(&hot)
                 .map(|(&o, h)| run(k, h.at(o, len), h.at(len + 128 + o, len)))
                 .collect();
-            assert!(r.iter().all(|x| x.is_normal() && *x == r[0]), "{} differs by offset: {r:?}", k.name());
+            assert!(
+                r.iter().all(|x| x.is_normal() && *x == r[0]),
+                "{} differs by offset: {r:?}",
+                k.name()
+            );
         }
         let mut hot_variants: Vec<(Kernel, usize)> = Vec::new();
         for k in [Kernel::Dot, Kernel::L2] {
@@ -267,9 +284,14 @@ fn main() {
         let stride = (len + 64).next_multiple_of(64);
         let n = (arena_mib << 20) / stride;
         let seed = rng.next();
-        let arenas: Vec<Aligned> = OFFSETS.iter().map(|&o| Aligned::new(n * stride + 64, seed, o)).collect();
+        let arenas: Vec<Aligned> = OFFSETS
+            .iter()
+            .map(|&o| Aligned::new(n * stride + 64, seed, o))
+            .collect();
         let query = Aligned::new(len + 64, rng.next(), 0);
-        let picks: Vec<usize> = (0..1_000_000usize.min(n * 4)).map(|_| rng.below(n as u64) as usize).collect();
+        let picks: Vec<usize> = (0..1_000_000usize.min(n * 4))
+            .map(|_| rng.below(n as u64) as usize)
+            .collect();
         let mut cold_variants: Vec<(Kernel, usize)> = Vec::new();
         for k in [Kernel::Dot, Kernel::L2] {
             for off in OFFSETS {
@@ -298,14 +320,25 @@ fn main() {
     }
     if let Some(path) = out {
         use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("open --out");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open --out");
         for l in &lines {
             writeln!(f, "{l}").expect("write --out");
         }
     }
 }
 
-fn line(arch: &str, cache: &str, kernel: &str, dims: usize, offset: usize, samples: &[f64]) -> String {
+fn line(
+    arch: &str,
+    cache: &str,
+    kernel: &str,
+    dims: usize,
+    offset: usize,
+    samples: &[f64],
+) -> String {
     let s = sorted(samples);
     let (min, med) = (s[0], s[s.len() / 2]);
     format!(
