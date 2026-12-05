@@ -100,11 +100,14 @@ come from the fixed bench.
   Sapphire Rapids with AVX2. Offset 4 is not free either: +8 % to +23 % and
   +16 % to +27 %. Out of cache, the gap is +7 % to +11 % on Graviton4 and
   +1 % to +3 % on x86. Apple M6 shows no consistent gap, in two noisy laptop runs (macOS report).
-- **A typed `&[f32]` kernel runs within 4 % of the aligned byte kernel** on
-  Graviton4, SSE2 and the M6, but 3 % to 9 % slower on AVX2. In these runs
-  its buffers held other floats and were not placed on a 64-byte boundary;
-  the bench now gives it the offset-0 floats at a 64-byte boundary, which a
-  rerun would need to isolate the type from the alignment.
+- **A typed `&[f32]` kernel runs at the speed of the aligned byte kernel**
+  once both read the same floats from a 64-byte boundary: within 0.1 % on
+  AVX2 and 2 % on SSE2 (commit `490368a`, a third `c7i.xlarge`; JSON lines in
+  [2026-12-05-vector-align-typed/](2026-12-05-vector-align-typed/)). The
+  earlier runs, whose typed buffers held other floats at an uncontrolled
+  alignment, showed it 3 % to 9 % slower on AVX2 and within 4 % elsewhere.
+  What helps is the alignment, not the type. The same run repeats the offset
+  ratios: offset 5 ÷ 0 hot 1.34–1.48 (AVX2), 1.07–1.24 (SSE2).
 
 ## Cold-cache layout (Graviton4, ZeroDB 4 KiB pages, 1 GiB memory limit)
 
