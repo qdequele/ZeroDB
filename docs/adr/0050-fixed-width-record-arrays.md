@@ -93,8 +93,9 @@ Gains: nothing to build. Loses: the density in the table above.
 ### Option B — Chunking in the consumer, over ordinary values
 
 hannoy stores `C` consecutive items of an index as **one value** under a chunk
-key (`index ‖ mode ‖ BE(item / C)`), records at offset `(item mod C) × R`
-inside it, with a presence bitmap at the head of the value. At `C = 64`, a
+key (`index ‖ mode ‖ BE(item / C)`), with a presence bitmap at the head of
+the value padded to `H` bytes (32 in the spike), and record `item` at offset
+`H + (item mod C) × R` inside it. At `C = 64`, a
 768-dimension chunk is about 197 KB: one overflow run of 49 pages, 98 % used,
 instead of 64 runs at 75 %. The 1,024-dimension case goes from 50 % to about
 99 %.
@@ -207,9 +208,11 @@ numbers in the report linked above.
 
 What this settles:
 
-- **The density gain is real and larger than estimated at 16 KiB pages:**
-  hannoy's own layout wastes half of the file at 1,024 dimensions on either
-  page size, because a load in key order leaves inline leaves half full.
+- **The density gain is real and larger than estimated:** hannoy's own
+  layout wastes half of the file at 1,024 dimensions on either page size, for
+  two different reasons. At 4 KiB a 4,101-byte item is an overflow value that
+  takes two pages, the second almost empty. At 16 KiB it is inline, and a
+  load in key order leaves the leaves half full.
 - **Reads get faster even warm**, before any cold-cache effect: the tree is
   64 times smaller.
 - **Writes pay for it.** Random updates rewrite a whole chunk each: 4 to 8
@@ -242,8 +245,9 @@ What this changes:
   (1,024) fewer pages for the same vectors, so 31 % to 98 % more vectors in
   the same memory. Whether more hits outweigh dearer
   misses depends on the hit rate, which this run, cold for 30 s over uniform
-  random ids, does not reach. At 1,024 dimensions, where misses cost the same
-  in both layouts, chunking can only win; at 768 it can lose.
+  random ids, does not reach. At 1,024 dimensions, where misses cost about the
+  same in both layouts (802 against 842 cold gets/s), more hits should favour
+  chunks unless other costs outweigh them; at 768 it can lose.
 - **A chunk update reads the chunk** when it is not cached: three orders of
   magnitude fewer records/s than the item layout. Open question 5 (chunk only
   what the build has settled) becomes a requirement, not an option.
@@ -284,7 +288,8 @@ What this settles:
   768-dimension record fills 75 % of one page; chunks cache only 31 % more and
   each miss reads 1.88 pages, so they lose.
 - **A skewed workload does not change the winner**: Zipf reads cut every miss
-  rate, by the same factor for both layouts.
+  rate, though not by the same factor (at 768 dimensions, 5.1× for items and
+  4.1× for chunks).
 - **The winner can be estimated from the geometry.** With uniform reads,
   disk reads per record are `(1 − memory ÷ file size) × pages read per miss`
   within 10 % in all four cases, so a consumer can pick the layout per record
@@ -301,9 +306,10 @@ What this settles:
 The chunk layout does not change: a chunk is one contiguous overflow run,
 read through the map in 4 KiB OS pages. The item layout gets three times
 worse, because a 768-dimension record becomes an inline leaf value that
-crosses OS pages and needs its leaf and branch pages read too. So 16 KiB
-pages do not reverse the 768-dimension result; items on 4 KiB pages stay the
-fastest layout there.
+crosses OS pages and needs its leaf and branch pages read too. At 16 KiB,
+chunks therefore beat items (2.7× uniform, 3.2× Zipf), but items on 4 KiB
+pages beat both: the best 768-dimension layout is still items on 4 KiB
+pages.
 
 Still unmeasured: hannoy's own access pattern (graph layers and links as well
 as vectors).

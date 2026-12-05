@@ -17,6 +17,8 @@ def main(path):
         if r["phase"] == "interval":  # steady.sh progress lines
             continue
         label = f" [{r['label']}]" if r.get("label") else ""
+        if r.get("zipf"):
+            label += f" [zipf {r['zipf']}]"
         k = (r["dims"], variant(r) + label, r["layout"])
         phase = r["phase"] if r["phase"] != "update" else f"update{r['batch']}"
         by[k][phase] = r
@@ -42,12 +44,16 @@ def main(path):
     print("|---:|---|---:|---:|---:|---:|---:|---:|")
     for d, v in keys:
         i, c = by.get((d, v, "item"), {}), by.get((d, v, "chunk"), {})
-        if not all(p in x for p in ("get", "search") for x in (i, c)):
+        cells = []
+        for phase in ("get", "search"):
+            if phase in i and phase in c:
+                x, y = i[phase]["ops_per_sec"], c[phase]["ops_per_sec"]
+                cells.append(f"{x:,.0f} | {y:,.0f} | {y / x:.2f}×")
+            else:
+                cells.append("– | – | –")
+        if cells == ["– | – | –"] * 2:
             continue
-        g = (i["get"]["ops_per_sec"], c["get"]["ops_per_sec"])
-        s = (i["search"]["ops_per_sec"], c["search"]["ops_per_sec"])
-        print(f"| {d} | {v} | {g[0]:,.0f} | {g[1]:,.0f} | {g[1] / g[0]:.2f}× "
-              f"| {s[0]:,.0f} | {s[1]:,.0f} | {s[1] / s[0]:.2f}× |")
+        print(f"| {d} | {v} | {cells[0]} | {cells[1]} |")
 
     print("\n## Updates\n")
     print("| Dims | Engine | 1 record/commit: commits/s item | chunk | Chunk ÷ item "

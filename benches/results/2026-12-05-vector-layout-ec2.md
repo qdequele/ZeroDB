@@ -100,8 +100,11 @@ come from the fixed bench.
   Sapphire Rapids with AVX2. Offset 4 is not free either: +8 % to +23 % and
   +16 % to +27 %. Out of cache, the gap is +7 % to +11 % on Graviton4 and
   +1 % to +3 % on x86. Apple M6 shows no consistent gap, in two noisy laptop runs (macOS report).
-- **A typed `&[f32]` kernel runs at the speed of the aligned byte kernel**
-  everywhere: what helps is the alignment, not the type.
+- **A typed `&[f32]` kernel runs within 4 % of the aligned byte kernel** on
+  Graviton4, SSE2 and the M6, but 3 % to 9 % slower on AVX2. In these runs
+  its buffers held other floats and were not placed on a 64-byte boundary;
+  the bench now gives it the offset-0 floats at a 64-byte boundary, which a
+  rerun would need to isolate the type from the alignment.
 
 ## Cold-cache layout (Graviton4, ZeroDB 4 KiB pages, 1 GiB memory limit)
 
@@ -135,8 +138,9 @@ The file sizes are those of the cold run (768: 1,966 and 1,496 MiB; 1,024:
 are the share of the file that cannot be cached times the pages a miss reads:
 768 item 0.48 × 1.01 = 0.49, chunk 0.32 × 1.88 = 0.59; 1,024 item
 0.61 × 2.09 = 1.27, chunk 0.23 × 2.24 = 0.51. The measured values are within
-10 %. Zipf reads keep the popular records cached and shrink every miss rate,
-but not the ratio between layouts.
+10 %. Zipf reads keep the popular records cached and shrink every miss
+rate, not by the same factor for both layouts (at 768 dimensions, 5.1× for
+items and 4.1× for chunks), but the winner does not change.
 
 Disk reads to settle: 768 dimensions in 150 s for both layouts; 1,024 in
 150 s (item) and 180 s (chunk), which starts from a larger cacheable share.
@@ -170,8 +174,10 @@ The order did not bias the server results. The rotated runs' JSON lines,
 with every round's sample, are kept in
 [2026-12-05-vector-align-rotated/](2026-12-05-vector-align-rotated/):
 `graviton4-neon.jsonl`, `sapphire-rapids-avx2.jsonl`,
-`sapphire-rapids-sse2.jsonl`, and the M6 repeat, `apple-m6-neon.jsonl`. Absolute x86 times are 10 % to
-27 % higher on the second `c7i` instance, for every offset alike.
+`sapphire-rapids-sse2.jsonl`, and the M6 repeat, `apple-m6-neon.jsonl`. Absolute times on the second
+`c7i` instance are higher, by 26 % to 32 % (AVX2, hot), 12 % to 16 % (SSE2,
+hot) and 3 % to 6 % (cold), while the offset ratios stay the same; the second
+`c8g` matches the first within 1 % hot and is 6 % to 10 % slower cold.
 
 Graviton4 (Neoverse-V2, NEON):
 

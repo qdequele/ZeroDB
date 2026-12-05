@@ -59,7 +59,8 @@ after a warm-up round, minimum per variant. The kernels compile to NEON
   order on a busier laptop scattered from −22 % to +9 % with no consistent
   sign. Neither shows offset 5 slower on the M6, and neither bounds the effect
   tightly. Offset 4 equals offset 0 within 2 % in the first run. The typed `&[f32]` kernel runs
-  at the speed of the byte kernel. Server cores differ: see the EC2 report.
+  within 3 % of the byte kernel in the first run (its buffers were not controlled for
+  alignment or contents in this run; see the EC2 report). Server cores differ: see the EC2 report.
 - **Not measured here:** the cold-cache case and server cores. Both are in
   [2026-12-05-vector-layout-ec2.md](2026-12-05-vector-layout-ec2.md): cold,
   chunking does not make a missed read cheaper, and alignment costs 30 % to

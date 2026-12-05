@@ -87,9 +87,14 @@ and it reads `&[f32]` directly. LMDB promises no alignment for values;
   buffer type in `zerodb-core::dirty`. That takes `unsafe` allocation code
   (`alloc_zeroed` / `dealloc` with a `Layout`) in a module that today holds
   `unsafe` only for the `WRITE_MAP` path, so it amends the `unsafe` policy.
-  An alternative without `unsafe`: allocate `Box<[AlignedBlock]>` with
-  `#[repr(align(64))] struct AlignedBlock([u8; 64])` and view it as bytes
-  through a safe helper. This ADR prefers the safe form.
+  An alternative: allocate `Box<[AlignedBlock]>` with
+  `#[repr(align(64))] struct AlignedBlock([u8; 64])`. That needs no
+  allocator code, but the storage is not a `&[u8]` by itself: viewing the
+  blocks as one contiguous byte slice takes either one `unsafe` cast
+  (`slice::from_raw_parts` over the blocks, sound because the struct has no
+  padding) or a casting crate such as `bytemuck`, which the dependency
+  allowlist would have to admit. Either form touches a policy (open question
+  2); the block form keeps the `unsafe` to one audited line.
 - **Inline values stay unaligned.** Vectors of 502 dimensions or fewer at
   4 KiB pages are inline in hannoy's layout today (ADR-0050). They are only
   aligned under ADR-0050's chunking, where they become part of a large
@@ -135,7 +140,10 @@ out of cache. Record the numbers in `benches/results/`.
 ### Result (2026-12-05)
 
 Measurable, on both server architectures, and large when the vectors are in
-cache, which is the usual case for a Meilisearch index that fits in memory.
+cache. These are microbenchmark bounds, not a measured hannoy gain: the hot
+case computes on the same two vectors in L1 (the upper bound), the cold case
+on random vectors from a 1 GiB arena, and a hannoy search over a cached
+index sits between the two.
 So **Option A, all three items**, with two refinements from the numbers:
 
 - **The promise must be at least 32 bytes, not 4.** Offset 4 keeps every
@@ -170,7 +178,8 @@ now justify asking that question for small vectors.
 1. Should the promise be 32 bytes (what the header gives today, enough for
    NEON and AVX2 loads) or 64 (a cache line, which AVX-512 loads want, and
    which would need padding if ADR-0020 shrinks the header)?
-2. Is the safe `#[repr(align(64))]` block buffer acceptable for dirty frames,
-   or is the `unsafe` aligned allocation preferred for its simpler type?
+2. For dirty frames, the `#[repr(align(64))]` block buffer (one `unsafe`
+   cast, or `bytemuck` added to the allowlist), or the `unsafe` aligned
+   allocation for its simpler type?
 3. Should this be promised in the heed adapter's documentation too, given
    that LMDB makes no such promise and heed users may run on either engine?

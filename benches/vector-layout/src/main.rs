@@ -42,6 +42,7 @@ mod stats;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
 use stats::{Histogram, Rng, Values};
@@ -463,12 +464,16 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
     let measuring = AtomicBool::new(a.warmup == 0);
     let done = AtomicU64::new(0);
     let picker = Picker::new(a.records, a.zipf);
+    // Readers start together, after the main thread has taken the baseline
+    // of a phase with no warm-up.
+    let go = Barrier::new(a.threads + 1);
     let mut out = Outcome::default();
     let mut start = Instant::now();
+    let mut reads_start = None;
     std::thread::scope(|s| {
         let handles: Vec<_> = (0..a.threads)
             .map(|t| {
-                let (stop, measuring, done, picker) = (&stop, &measuring, &done, &picker);
+                let (stop, measuring, done, picker, go) = (&stop, &measuring, &done, &picker, &go);
                 s.spawn(move || {
                     let mut rng = Rng::new(0x1000 + t as u64);
                     let mut h = Histogram::new();
@@ -476,6 +481,7 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
                     let mut ids = vec![0u64; per_op];
                     let mut keys = vec![[0u8; 8]; per_op];
                     let mut offs = vec![0usize; per_op];
+                    go.wait();
                     // Relaxed: the flags only need to be seen eventually.
                     while !stop.load(Ordering::Relaxed) {
                         for i in 0..per_op {
@@ -533,23 +539,31 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
             }
         };
         if a.warmup > 0 {
+            go.wait();
             wait(Instant::now() + Duration::from_secs(a.warmup));
+            start = Instant::now();
+            reads_start = stats::device_reads();
             measuring.store(true, Ordering::Relaxed);
+        } else {
+            // `measuring` is already set: take the baseline, then release.
+            start = Instant::now();
+            reads_start = stats::device_reads();
+            go.wait();
         }
-        start = Instant::now();
-        let reads_start = stats::device_reads();
         wait(start + Duration::from_secs(a.seconds));
         stop.store(true, Ordering::Relaxed);
-        out.device_reads = reads_start
-            .zip(stats::device_reads())
-            .map(|(b, a)| (a.0 - b.0, a.1 - b.1));
         for h in handles {
             let (h, n) = h.join().expect("reader thread");
             out.reads.merge(&h);
             out.records_read += n;
         }
     });
+    // After the joins: the transactions in flight at `stop` are counted in
+    // records, time and device reads alike.
     out.secs = start.elapsed().as_secs_f64();
+    out.device_reads = reads_start
+        .zip(stats::device_reads())
+        .map(|(b, a)| (a.0 - b.0, a.1 - b.1));
     out
 }
 

@@ -198,6 +198,19 @@ impl Kernel {
     }
 }
 
+/// The floats of `bytes` in a `Vec<f32>`, and the index at which a copy
+/// starting on a 64-byte boundary begins.
+fn typed_copy(bytes: &[u8]) -> (Vec<f32>, usize) {
+    let n = bytes.len() / 4;
+    let mut v = vec![0f32; n + 16];
+    let skip = (64 - v.as_ptr() as usize % 64) % 64 / 4;
+    for (d, c) in v[skip..skip + n].iter_mut().zip(bytes.chunks_exact(4)) {
+        *d = f32::from_ne_bytes(c.try_into().unwrap());
+    }
+    assert_eq!(v[skip..].as_ptr() as usize % 64, 0, "typed copy aligned");
+    (v, skip)
+}
+
 fn run(k: Kernel, a: &[u8], b: &[u8]) -> f32 {
     match k {
         Kernel::Dot => dot_bytes(a, b),
@@ -234,8 +247,18 @@ fn main() {
             .map(|&o| Aligned::new(2 * (len + 128), seed, o))
             .collect();
         let iters = 400_000_000 / len;
-        let a32: Vec<f32> = (0..dims).map(|i| (i % 7) as f32 * 0.1).collect();
-        let b32: Vec<f32> = (0..dims).map(|i| (i % 5) as f32 * 0.1).collect();
+        // The typed kernel reads the same floats as the offset-0 byte
+        // kernel, from `f32` slices that also start on a 64-byte boundary.
+        let (a32_buf, a_skip) = typed_copy(hot[0].at(0, len));
+        let (b32_buf, b_skip) = typed_copy(hot[0].at(len + 128, len));
+        let a32 = &a32_buf[a_skip..a_skip + dims];
+        let b32 = &b32_buf[b_skip..b_skip + dims];
+        let want = run(Kernel::Dot, hot[0].at(0, len), hot[0].at(len + 128, len));
+        let got = dot_f32(a32, b32);
+        assert!(
+            (got - want).abs() <= 1e-4 * want.abs().max(1.0),
+            "typed dot {got} differs from byte dot {want}"
+        );
         // Every offset holds the same floats, so every kernel must return the
         // same result at every offset.
         for k in [Kernel::Dot, Kernel::L2] {
@@ -263,7 +286,7 @@ fn main() {
             match k {
                 Kernel::DotF32 => {
                     for _ in 0..iters {
-                        s += dot_f32(black_box(&a32), black_box(&b32));
+                        s += dot_f32(black_box(a32), black_box(b32));
                     }
                 }
                 _ => {
