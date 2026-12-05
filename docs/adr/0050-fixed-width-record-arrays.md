@@ -249,15 +249,17 @@ What this changes:
   what the build has settled) becomes a requirement, not an option.
 - **Records should not cross pages.** A chunk layout that pads the stride to
   avoid page crossings (at 768 dimensions, one record per 4 KiB page) costs a
-  miss one read but gives back the density. Only records whose size divides
-  the 4 KiB OS page (128 or 512 bytes, say), placed so the record area starts
-  at a multiple of that size within the page, keep both at a dense stride.
-  Today's chunk puts its records 64 bytes into the page (32-byte overflow
-  header, 32-byte bitmap area), so even 128-byte records would need that start
-  padded to 128. For other strides, whether and how often a record crosses a
-  4 KiB boundary depends on the stride, the start offset and the chunk's
-  length; for kilobyte-sized vector records at 64 per chunk most records cross
-  (three in four at 768 dimensions), and page-aware padding to avoid it costs
+  miss one read but gives back the density. A dense stride avoids crossings
+  for any chunk length when the record size divides the 4 KiB OS page (128 or
+  512 bytes, say) and the record area starts at a multiple of that size
+  within the page; today's chunk starts its records 64 bytes in (32-byte
+  overflow header, 32-byte bitmap area), so 128-byte records would need that
+  start padded to 128. That condition is sufficient, not necessary: small
+  records can also avoid crossings by luck of offset and chunk length (64
+  records of 60 or 96 bytes from offset 64 cross nothing). In general
+  crossings depend on the stride, the start offset and the chunk's length;
+  for kilobyte-sized vector records at 64 per chunk most records cross (three
+  in four at 768 dimensions), and page-aware padding to avoid it costs
   density in proportion. Chunking pays most where
   the item layout wastes most: 1,024 dimensions, and inline values in
   half-full leaves.
