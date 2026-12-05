@@ -18,7 +18,7 @@
 cd benches/vector-layout && cargo build --release
 RECORDS=500000 SECS=10 ./run.sh
 python3 report.py results/<run>/results.jsonl
-<target>/release/vector-align --arena-mib 2048
+<target>/release/vector-align --arena-mib 1024
 ```
 
 Layout spike: 500,000 records of hannoy's cosine item shape (1-byte tag,
@@ -54,13 +54,13 @@ after a warm-up round, minimum per variant. The kernels compile to NEON
   do not.
 - **Engines.** LMDB and ZeroDB show the same layout ratios. ZeroDB's single
   gets are 1.6–2.1× LMDB's at every layout (its read transaction is cheaper).
-- **Alignment.** Offset 5 (hannoy today) against offset 0: +1.2 % to +1.5 %
-  on most kernels, hot or cold, and +5 % at worst (L2, 1,536 dimensions, in
-  L1). Offset 4 equals offset 0 within 1 %. The typed `&[f32]` kernel runs at
-  the speed of the byte kernel.
-- **Not measured:** the cold-cache case ADR-0050 depends on (needs
-  `COLD=1 ./run.sh` on Linux), and alignment on x86-64 (AVX2), where a split
-  32-byte load is more frequent.
+- **Alignment.** Offset 5 (hannoy today) against offset 0: −2 % to +3 %, hot
+  or cold. Offset 4 equals offset 0 within 2 %. The typed `&[f32]` kernel runs
+  at the speed of the byte kernel. Server cores differ: see the EC2 report.
+- **Not measured here:** the cold-cache case and server cores. Both are in
+  [2026-12-05-vector-layout-ec2.md](2026-12-05-vector-layout-ec2.md): cold,
+  chunking does not make a missed read cheaper, and alignment costs 30 % to
+  70 % in cache on Graviton4 and x86-64.
 
 ## Disk space after the load
 
@@ -119,17 +119,23 @@ Linux run, is needed for them.
 
 ## Alignment (Apple M6, NEON), nanoseconds per distance, minimum of 15 rounds
 
+Corrected run, commit `36d1c16`. The first version of this report read the
+offset-5 vectors from a buffer of floats written at offset 0, so it computed on
+shifted bit patterns (subnormals, NaN, infinity); the EC2 report explains the
+fix. Apple cores run subnormals at full speed, so the first numbers looked
+plausible but were not a measurement of alignment.
+
 | Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
 |---|---:|---|---:|---:|---:|---:|
-| dot | 768 | hot | 30.87 | 30.90 | 31.26 | 1.013 |
-| l2 | 768 | hot | 36.20 | 36.17 | 36.74 | 1.015 |
-| dot | 768 | cold | 207.24 | 209.99 | 210.25 | 1.015 |
-| l2 | 768 | cold | 202.49 | 204.19 | 204.17 | 1.008 |
-| dot | 1536 | hot | 59.58 | 59.68 | 60.35 | 1.013 |
-| l2 | 1536 | hot | 67.89 | 67.75 | 71.26 | 1.050 |
-| dot | 1536 | cold | 307.72 | 309.47 | 309.34 | 1.005 |
-| l2 | 1536 | cold | 302.48 | 304.84 | 304.49 | 1.007 |
+| dot | 768 | hot | 31.47 | 31.50 | 32.42 | 1.030 |
+| l2 | 768 | hot | 37.92 | 37.94 | 37.95 | 1.001 |
+| dot | 768 | cold | 197.09 | 201.41 | 200.37 | 1.017 |
+| l2 | 768 | cold | 190.62 | 193.66 | 192.96 | 1.012 |
+| dot | 1536 | hot | 64.71 | 63.51 | 63.30 | 0.978 |
+| l2 | 1536 | hot | 74.42 | 74.74 | 75.69 | 1.017 |
+| dot | 1536 | cold | 294.15 | 299.24 | 298.39 | 1.014 |
+| l2 | 1536 | cold | 288.62 | 292.80 | 291.00 | 1.008 |
 
-Typed `&[f32]` dot product, hot: 31.74 ns at 768 dimensions, 60.05 ns at
-1,536, equal to the byte kernel at offset 0. "Cold" picks records at random
-from a 2 GiB arena: most of a cold distance is waiting for memory.
+Typed `&[f32]` dot product, hot: 32.17 ns at 768 dimensions, 64.13 ns at
+1,536. "Cold" picks records at random from a 1 GiB arena per offset: most of a
+cold distance is waiting for memory.

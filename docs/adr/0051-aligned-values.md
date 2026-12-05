@@ -1,13 +1,15 @@
 # ADR-0051: Aligned value reads, for zero-copy vectors
 
-- Status: Proposed. Option A changes no format; Option B is a format change
-  and is not approved.
-- Measurement (2026-12-05, aarch64 only):
-  [benches/results/2026-12-05-vector-layout-macos.md](../../benches/results/2026-12-05-vector-layout-macos.md).
-  On Apple M6 (NEON), offset 5 costs 0.5–1.5 % over offset 0 on seven of
-  eight kernel and cache combinations and 5 % on the eighth; offset 4 equals
-  offset 0. Within the decision's "noise" branch for aarch64; the x86-64
-  (AVX2) run is still owed.
+- Status: Proposed: Option A, all three items, per the measurement below.
+  Option A changes no format; Option B is a format change and is not
+  approved.
+- Measurement (2026-12-05):
+  [benches/results/2026-12-05-vector-layout-ec2.md](../../benches/results/2026-12-05-vector-layout-ec2.md)
+  and [the macOS report](../../benches/results/2026-12-05-vector-layout-macos.md).
+  With the vectors in cache, offset 5 costs +38 % to +71 % over offset 0 on
+  Graviton4 (NEON) and +31 % to +49 % on Sapphire Rapids (AVX2); offset 4
+  costs +8 % to +27 %. Out of cache, +1 % to +11 %. Apple M6: within 3 %.
+  The decision's "measurable" branch.
 - Related: ADR-0050 (dense fixed-width records), ADR-0002 §D8 and ADR-0045
   (format version), ADR-0017 (spilled dirty pages), ADR-0021 (in-place
   `WRITE_MAP`).
@@ -127,6 +129,28 @@ out of cache. Record the numbers in `benches/results/`.
   skip item 2.
 - If it is measurable: adopt all three.
 
+### Result (2026-12-05)
+
+Measurable, on both server architectures, and large when the vectors are in
+cache, which is the usual case for a Meilisearch index that fits in memory.
+So **Option A, all three items**, with two refinements from the numbers:
+
+- **The promise must be at least 32 bytes, not 4.** Offset 4 keeps every
+  `f32` naturally aligned and still costs up to 27 %: what matters is that a
+  SIMD load does not cross a cache line, which needs alignment to the load
+  width (16 bytes for NEON, 32 for AVX2). The 32 bytes the header gives today
+  are enough for both; 64 would cover AVX-512 (open question 1).
+- **The gain is in the consumer's layout.** ZeroDB already places overflow
+  values 32-byte aligned in the map. hannoy's 5-byte prefix is what puts its
+  vectors at offset 5 (37 within the page). Padding that prefix to 32 bytes,
+  for overflow values or in ADR-0050's chunks, is a hannoy change; items 1
+  and 3 make it something hannoy can rely on, and item 2 makes it hold inside
+  a write transaction.
+
+Inline values stay unaligned, so vectors small enough to be inline do not get
+this unless chunked (ADR-0050) or unless Option B is revisited; the numbers
+now justify asking that question for small vectors.
+
 ## Consequences
 
 - SPEC 02 §5 gains a numbered rule on overflow value alignment. ADR-0020's
@@ -140,8 +164,9 @@ out of cache. Record the numbers in `benches/results/`.
 
 ## Open questions for human review
 
-1. Should the promise be 32 bytes (what the header gives today) or 64 (a
-   cache line, which would need padding if ADR-0020 shrinks the header)?
+1. Should the promise be 32 bytes (what the header gives today, enough for
+   NEON and AVX2 loads) or 64 (a cache line, which AVX-512 loads want, and
+   which would need padding if ADR-0020 shrinks the header)?
 2. Is the safe `#[repr(align(64))]` block buffer acceptable for dirty frames,
    or is the `unsafe` aligned allocation preferred for its simpler type?
 3. Should this be promised in the heed adapter's documentation too, given

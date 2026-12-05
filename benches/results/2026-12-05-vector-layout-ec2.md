@@ -1,0 +1,167 @@
+# Vector storage spikes on EC2: cold-cache chunk reads (ADR-0050) and alignment on Graviton4 and x86-64 (ADR-0051)
+
+- Date: 2026-12-05
+- Questions: with nothing cached, does storing hannoy-shaped vectors 64 to a
+  value (ADR-0050 Option B) make random vector reads cheaper? Does a vector's
+  byte alignment change the cost of a distance on server cores?
+- Hosts, eu-west-1, Ubuntu 24.04, Linux 7.0.0-1018-aws, 4 KiB OS pages,
+  launched for these runs:
+  - AWS `c8g.xlarge` (Graviton4, Neoverse-V2, 4 vCPU, 8 GiB), one EBS gp3
+    volume at its baseline (3,000 IOPS, 125 MiB/s), ext4: cold layout run and
+    alignment on aarch64.
+  - AWS `c7i.xlarge` (Xeon Platinum 8488C, Sapphire Rapids, 4 vCPU, 8 GiB):
+    alignment on x86-64.
+- Rust 1.100.1. Commit `36d1c16` (the `vector-align` fix below) plus nothing
+  else.
+- Companion report, same spikes on an Apple M6 laptop, warm cache:
+  [2026-12-05-vector-layout-macos.md](2026-12-05-vector-layout-macos.md).
+
+## Method
+
+```sh
+cd benches/vector-layout && cargo build --release
+KVC_DEVICE=nvme0n1 COLD=1 SECS=30 VARIANTS=zerodb:4 DATA=/home/ubuntu/vl ./run.sh
+<target>/release/vector-align --arena-mib 1024          # Graviton4
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --bin vector-align
+<target>/release/vector-align --arena-mib 1024          # x86-64, AVX2
+```
+
+Cold layout run: 500,000 records of hannoy's cosine item shape at 768 and
+1,024 dimensions, ZeroDB at 4 KiB pages, `item` (one value per record) and
+`chunk` (64 records per value). Each read phase is one process started right
+after `sync` and a page-cache drop, in a cgroup limited to 1 GiB with no swap,
+with `NO_READ_AHEAD`, for 30 seconds, no warm-up. "Disk reads per record"
+comes from the block device's counters over the phase. The update phases run
+after the read phases with no memory limit and no cache drop, so they start
+from whatever the read phase left cached.
+
+A first run the same day also had LMDB, without the disk counters. Its LMDB
+read ratios matched ZeroDB's: chunk ÷ item gets 0.71× at 768 dimensions and
+0.94× at 1,024.
+
+Alignment: x86-64 built twice, for `x86-64-v3` (AVX2, the path hannoy's x86
+kernels take; the binary uses 256-bit `ymm` loads) and for the default target
+(SSE2). Graviton4 built for the default aarch64 target (NEON).
+
+### A correction to the first alignment run
+
+The first `vector-align` run (and the macOS report as first written) read the
+offset-5 vectors from a buffer filled with floats from offset 0. Shifted by one
+byte, those bytes are other bit patterns, many subnormal, NaN or infinite. On
+x86 subnormal arithmetic is slow, and offset 5 came out up to 67 times slower;
+on Apple silicon it is not, and the error went unnoticed. Commit `36d1c16`
+gives each offset its own buffer holding the same floats, and asserts every
+offset returns one result. All alignment numbers here and in the macOS report
+come from the fixed bench.
+
+## Summary
+
+- **Cold reads: chunking does not help a read that misses the cache, and at
+  768 dimensions it costs nearly twice as much.** A 3,077-byte record at a
+  3,080-byte stride crosses a 4 KiB page boundary three times in four, so a
+  chunked get reads 1.88 pages from disk against 1.01 for the item layout,
+  whose overflow page holds the record alone: 958 gets/s against 1,727. At
+  1,024 dimensions both layouts read about two pages per record and are within
+  5 %.
+- So the density gain helps only through the cache: 24 % (768) to 49 %
+  (1,024) fewer pages for the same vectors, hence more vectors cached in the
+  same memory. This run, uniform random reads over a data set 1.5 to 3.8
+  times the memory limit, starting cold for 30 s, measures the miss cost, not
+  that steady state.
+- **Updates of chunks read the chunk.** A chunk update not in cache reads 32
+  to 55 pages from disk per record, at 33 to 55 records/s; item updates read
+  nothing and run at 20,000 to 89,000 records/s.
+- **Alignment matters on server cores when the vectors are in cache**: offset
+  5 against offset 0 costs +38 % to +71 % on Graviton4 and +31 % to +49 % on
+  Sapphire Rapids with AVX2. Offset 4 is not free either: +8 % to +23 % and
+  +16 % to +27 %. Out of cache, the gap is +7 % to +11 % on Graviton4 and
+  +1 % to +3 % on x86. Apple M6 shows at most +3 % (macOS report).
+- **A typed `&[f32]` kernel runs at the speed of the aligned byte kernel**
+  everywhere: what helps is the alignment, not the type.
+
+## Cold-cache layout (Graviton4, ZeroDB 4 KiB pages, 1 GiB memory limit)
+
+| Dims | File MiB, item | File MiB, chunk | Gets/s, item | Gets/s, chunk | Chunk ÷ item | Disk reads per record, item | chunk | KiB read per record, item | chunk |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 768 | 1,965 | 1,495 | 1,727 | 958 | 0.55× | 1.01 | 1.88 | 4.0 | 7.6 |
+| 1024 | 3,918 | 1,984 | 842 | 802 | 0.95× | 2.09 | 2.24 | 8.6 | 9.7 |
+
+| Dims | Searches/s (200 records), item | chunk | Chunk ÷ item | Disk reads per record, item | chunk |
+|---:|---:|---:|---:|---:|---:|
+| 768 | 8.3 | 4.8 | 0.58× | 1.02 | 1.87 |
+| 1024 | 4.2 | 4.0 | 0.95× | 2.10 | 2.21 |
+
+A get waits on one disk read at a time (one thread, about 0.57 ms per read on
+gp3), so gets/s follow the disk reads per record.
+
+## Updates after the cold read phases (no memory limit)
+
+| Dims | Records/s, 1 per commit, item | chunk | Records/s, 100 per commit, item | chunk | Disk reads per record (batch 100), item | chunk |
+|---:|---:|---:|---:|---:|---:|---:|
+| 768 | 88,529 | 46 | 83,359 | 55 | 0.00 | 32.3 |
+| 1024 | 23,039 | 33 | 20,597 | 36 | 0.00 | 48.3 |
+
+The item layout replaces a whole value without reading the old one, so its
+updates hit no disk read. A chunk update must read the other 63 records of the
+chunk first. These rows show the worst case, a chunk not in cache; the warm
+ratios are in the macOS report (0.13× to 0.43×).
+
+## Alignment, nanoseconds per distance, minimum of 15 rounds
+
+Graviton4 (Neoverse-V2, NEON):
+
+| Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
+|---|---:|---|---:|---:|---:|---:|
+| dot | 768 | hot | 65.78 | 80.00 | 108.99 | 1.657 |
+| l2 | 768 | hot | 79.80 | 85.90 | 110.29 | 1.382 |
+| dot | 768 | cold | 374.44 | 383.62 | 416.63 | 1.113 |
+| l2 | 768 | cold | 385.06 | 393.99 | 414.32 | 1.076 |
+| dot | 1536 | hot | 125.85 | 154.53 | 215.56 | 1.713 |
+| l2 | 1536 | hot | 148.99 | 161.97 | 221.06 | 1.484 |
+| dot | 1536 | cold | 548.99 | 559.40 | 588.29 | 1.072 |
+| l2 | 1536 | cold | 571.85 | 578.49 | 609.60 | 1.066 |
+
+Typed `&[f32]` dot, hot: 64.71 ns (768), 120.80 ns (1,536).
+
+Sapphire Rapids, AVX2 (`x86-64-v3`):
+
+| Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
+|---|---:|---|---:|---:|---:|---:|
+| dot | 768 | hot | 31.70 | 37.08 | 43.19 | 1.362 |
+| l2 | 768 | hot | 36.87 | 42.79 | 48.24 | 1.308 |
+| dot | 768 | cold | 422.44 | 425.36 | 427.82 | 1.013 |
+| l2 | 768 | cold | 442.89 | 456.26 | 456.89 | 1.032 |
+| dot | 1536 | hot | 59.51 | 70.77 | 87.87 | 1.477 |
+| l2 | 1536 | hot | 64.99 | 82.25 | 96.80 | 1.489 |
+| dot | 1536 | cold | 728.77 | 736.40 | 734.87 | 1.008 |
+| l2 | 1536 | cold | 768.26 | 779.27 | 775.13 | 1.009 |
+
+Typed `&[f32]` dot, hot: 33.69 ns (768), 63.79 ns (1,536).
+
+Sapphire Rapids, SSE2 (default target), for reference:
+
+| Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
+|---|---:|---|---:|---:|---:|---:|
+| dot | 768 | hot | 48.09 | 53.76 | 57.21 | 1.190 |
+| l2 | 768 | hot | 60.29 | 63.58 | 64.52 | 1.070 |
+| dot | 768 | cold | 504.69 | 513.07 | 509.75 | 1.010 |
+| l2 | 768 | cold | 532.77 | 537.04 | 537.12 | 1.008 |
+| dot | 1536 | hot | 93.29 | 104.60 | 114.27 | 1.225 |
+| l2 | 1536 | hot | 115.51 | 123.57 | 129.14 | 1.118 |
+| dot | 1536 | cold | 846.71 | 858.92 | 855.19 | 1.010 |
+| l2 | 1536 | cold | 881.05 | 894.98 | 894.60 | 1.015 |
+
+"Hot" computes the distance between the same two vectors in L1 in a loop: the
+upper bound of what alignment can cost. "Cold" picks records at random from a
+1 GiB arena per offset, where a distance mostly waits on memory. A hannoy
+search over a cached index sits between the two.
+
+## What is not measured
+
+- The steady state of a data set somewhat larger than memory, where chunking's
+  density should raise the cache hit rate: a long run at a fixed memory limit
+  until the hit rate settles, with hannoy's non-uniform access (upper layers
+  and entry points are read far more often).
+- A chunk stride that never crosses a page (one 768-dimension record per
+  4 KiB page), which would give back the item layout's density.
+- Alignment inside a real hannoy search rather than a kernel loop.

@@ -85,8 +85,8 @@ Awaiting a decision. Nothing here is implemented in `main`.
 | 0046 | [Windows support](adr/0046-windows-support.md) | Draft, awaiting approval (#183) | Platforms, concurrency, durability, dependencies, `unsafe` policy |
 | 0048 | [heed 0.23 support in the heed adapter](adr/0048-heed-0-23-adapter.md) | Proposed (spike only) | heed integration, consumers |
 | 0049 | [A typed layer over the native API (`zerodb-typed`)](adr/0049-typed-native-api.md) | Proposed (spike only) | Public API, dependencies |
-| 0050 | [Dense, offset-addressed storage for fixed-width records (vectors)](adr/0050-fixed-width-record-arrays.md) | Proposed; macOS warm spike done, cold Linux run owed; no format change approved | Vectors, hannoy, on-disk format |
-| 0051 | [Aligned value reads, for zero-copy vectors](adr/0051-aligned-values.md) | Proposed; aarch64 measured (alignment within 1.5 %, 5 % worst), x86-64 owed; Option A changes no format | Vectors, hannoy, dirty pages |
+| 0050 | [Dense, offset-addressed storage for fixed-width records (vectors)](adr/0050-fixed-width-record-arrays.md) | Proposed; chunking wins warm, loses cold at 768 dims (page-crossing records); steady-state run owed; no format change approved | Vectors, hannoy, on-disk format |
+| 0051 | [Aligned value reads, for zero-copy vectors](adr/0051-aligned-values.md) | Proposed: Option A in full; offset 5 costs 31–71 % in cache on Graviton4 and x86-64 (AVX2); no format change | Vectors, hannoy, dirty pages |
 
 ## Measured and not adopted
 

@@ -2,10 +2,12 @@
 
 - Status: Proposed. A storage-layout spike is asked for first (CONTRIBUTING
   rule 6); no option that changes the on-disk format is approved.
-- Spike (2026-12-05, macOS, warm cache only):
+- Spike (2026-12-05): warm on macOS,
   [benches/results/2026-12-05-vector-layout-macos.md](../../benches/results/2026-12-05-vector-layout-macos.md),
-  summarized under "Spike results" below. The cold-cache run on Linux is
-  still owed.
+  and cold on Graviton4,
+  [benches/results/2026-12-05-vector-layout-ec2.md](../../benches/results/2026-12-05-vector-layout-ec2.md);
+  summarized under "Spike results" below. Chunking wins warm and loses cold
+  at 768 dimensions; the steady state between the two is not measured yet.
 - Related: ADR-0011 (DUPSORT/DUPFIXED, parked; `P_LEAF2` and `leaf2_ksize`
   are reserved for it), ADR-0012 (prefetch hints, the hannoy consumer),
   ADR-0049 (typed native API), ADR-0051 (aligned values), ADR-0002 §D8 and
@@ -176,6 +178,9 @@ unless the spike shows the remaining descent matters.**
    code. The macOS warm run is done (see "Spike results").
 2. **If chunking wins clearly on cold reads**, decide where it lives (open
    question 1). Write that decision as an amendment here.
+   The cold run (2026-12-05) did not show that: chunking costs a miss more at
+   768 dimensions and the same at 1,024. The choice waits on the steady-state
+   run below.
 3. **Option D is reconsidered only** if, with chunking in place, profiles show
    the descent of the chunk tree as a significant share of a hannoy search.
 
@@ -212,10 +217,42 @@ What this settles:
 - **Nothing here points at Option D.** The remaining descent is over a tree
   of 7,813 chunk keys and stays in cache.
 
-Still owed: the cold-cache run (`COLD=1 ./run.sh` on Linux, memory capped
-below the data set), which is what an index larger than memory sees, and the
-1,024-dimension update comparison, which this laptop could not make (see the
-report).
+### Cold cache (Graviton4, EBS gp3, 1 GiB memory limit, ZeroDB 4 KiB pages)
+
+| | Item layout | Chunk layout |
+|---|---|---|
+| Random gets, 768 dimensions | 1,727/s, 1.01 disk reads per record | 958/s (0.55×), 1.88 disk reads |
+| Random gets, 1,024 dimensions | 842/s, 2.09 disk reads | 802/s (0.95×), 2.24 disk reads |
+| Updates not in cache, records/s | 20,600–88,500, no disk read | 33–55, 32–55 disk reads per record |
+
+LMDB showed the same cold ratios (0.71× and 0.94× for gets).
+
+What this changes:
+
+- **Density does not make a missed read cheaper.** At 768 dimensions a
+  3,077-byte record packed at a 3,080-byte stride crosses a 4 KiB page
+  boundary three times in four, so a miss costs nearly two disk reads where
+  the item layout, one record per overflow page, costs one. The 25 % of each
+  item page that holds no data is what keeps a record in one page.
+- **The gain from chunking is cache capacity only**: 24 % (768) to 49 %
+  (1,024) fewer pages for the same vectors. Whether more hits outweigh dearer
+  misses depends on the hit rate, which this run, cold for 30 s over uniform
+  random ids, does not reach. At 1,024 dimensions, where misses cost the same
+  in both layouts, chunking can only win; at 768 it can lose.
+- **A chunk update reads the chunk** when it is not cached: three orders of
+  magnitude fewer records/s than the item layout. Open question 5 (chunk only
+  what the build has settled) becomes a requirement, not an option.
+- **Records should not cross pages.** A chunk layout that pads the stride to
+  avoid page crossings (at 768 dimensions, one record per 4 KiB page) costs a
+  miss one read but gives back the density. A layout that packs records whose
+  size divides the page well (binary-quantized vectors, 1,536 dimensions at
+  6,149 bytes in 8 KiB) keeps both. Chunking pays most where the item layout
+  wastes most: 1,024 dimensions, and inline values in half-full leaves.
+
+Still owed: a steady-state run, a data set somewhat larger than memory read
+long enough for the hit rate to settle, ideally with hannoy's own access
+pattern (its upper layers and entry points are read far more often than
+uniform).
 
 ## Consequences
 
@@ -238,9 +275,15 @@ report).
    hannoy's existing structures (the `Updated` mode and its roaring bitmaps)?
 4. Is a single-vector update (a 197 KB rewrite at `C = 64`) acceptable for
    Meilisearch's document-update pattern? The spike measured 0.13–0.25× the
-   record rate for random batches of 100.
-5. Should hannoy chunk only what its build has settled, as Qdrant splits
+   record rate for random batches of 100 warm, and 33–55 records/s when the
+   chunk must be read from disk.
+5. Should hannoy chunk only what its build has settled (the cold run argues
+   yes), as Qdrant splits
    mutable and immutable segments: new and updated items in the item layout
    (already tracked by hannoy's `Updated` mode), folded into chunks when the
    index is built? That would keep the read and space gains without the
    write amplification, at the cost of a second read path.
+6. Should a chunk pad its stride so no record crosses a page, trading back
+   some density for one disk read per miss? At 768 dimensions that gives the
+   item layout's density; it matters for the dimension counts whose record
+   size does not divide the page.

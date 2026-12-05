@@ -62,3 +62,14 @@ cargo build --release
 Each variant runs once per round, in turn, after a warm-up round, so drift
 spreads over all of them; each line reports the minimum and the median over
 15 rounds.
+
+Each offset reads its own buffer, holding the same floats starting at that
+offset, and the bench checks that every offset gives the same result: a
+buffer read one byte off its floats holds subnormals, which are slow on x86
+and would be measured instead of alignment. The cold arena is allocated once
+per offset (`--arena-mib` each). On x86-64, build with
+`RUSTFLAGS="-C target-cpu=x86-64-v3"` to get AVX2 loads, as hannoy's kernels
+use; the default target gives SSE2.
+
+`COLD=1` runs record disk reads per phase when `KVC_DEVICE` names the data
+set's block device (for example `KVC_DEVICE=nvme0n1`).
