@@ -53,8 +53,8 @@ host, or by hand.
 
 Option C (proposed). The new dependencies are confined to a crate that ships
 nothing and is never published (`publish = false`): `heed =0.22.1` (the
-Meilisearch LMDB fork, as in the oracle), `fjall =3.1.13`, `redb =4.4.0`,
-`rocksdb =0.25.0`, `rusqlite =0.41.0` (bundled SQLite), and `libc` (already
+Meilisearch LMDB fork, as in the oracle), `fjall =3.1.13`, `redb =5.0.1`,
+`rocksdb =0.25.0`, `rusqlite =0.43.0` (bundled SQLite), and `libc` (already
 allowlisted). Exact pins keep a published result tied to the engine versions
 it measured.
 

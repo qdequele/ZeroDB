@@ -20,9 +20,9 @@ heed_zerodb = { package = "heed", path = "../../crates/heed-zerodb" }
 # the engine ZeroDB replaces.
 heed = "=0.22.1"
 fjall = "=3.1.13"
-redb = "=4.4.0"
+redb = "=5.0.1"
 rocksdb = { version = "=0.25.0", default-features = false, features = ["lz4", "snappy", "zstd"] }
-rusqlite = { version = "=0.41.0", features = ["bundled"] }
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
 libc = "0.2"
 
 [profile.release]
