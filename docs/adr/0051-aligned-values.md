@@ -8,7 +8,8 @@
   and [the macOS report](../../benches/results/2026-12-05-vector-layout-macos.md).
   With the vectors in cache, offset 5 costs +38 % to +71 % over offset 0 on
   Graviton4 (NEON) and +31 % to +49 % on Sapphire Rapids (AVX2); offset 4
-  costs +8 % to +27 %. Out of cache, +1 % to +11 %. Apple M6: within 3 %.
+  costs +8 % to +27 %. Out of cache, +1 % to +11 %. Apple M6: no consistent gap
+  in two laptop runs (−2 % to +3 %, then a noisier −22 % to +9 %).
   The decision's "measurable" branch.
 - Related: ADR-0050 (dense fixed-width records), ADR-0002 §D8 and ADR-0045
   (format version), ADR-0017 (spilled dirty pages), ADR-0021 (in-place

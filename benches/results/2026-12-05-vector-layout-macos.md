@@ -55,7 +55,10 @@ after a warm-up round, minimum per variant. The kernels compile to NEON
 - **Engines.** LMDB and ZeroDB show the same layout ratios. ZeroDB's single
   gets are 1.6–2.1× LMDB's at every layout (its read transaction is cheaper).
 - **Alignment.** Offset 5 (hannoy today) against offset 0: −2 % to +3 %, hot
-  or cold. Offset 4 equals offset 0 within 2 %. The typed `&[f32]` kernel runs
+  or cold, in a first run with a fixed variant order; a repeat with a rotated
+  order on a busier laptop scattered from −22 % to +9 % with no consistent
+  sign. Neither shows offset 5 slower on the M6, and neither bounds the effect
+  tightly. Offset 4 equals offset 0 within 2 % in the first run. The typed `&[f32]` kernel runs
   at the speed of the byte kernel. Server cores differ: see the EC2 report.
 - **Not measured here:** the cold-cache case and server cores. Both are in
   [2026-12-05-vector-layout-ec2.md](2026-12-05-vector-layout-ec2.md): cold,
@@ -143,7 +146,9 @@ Typed `&[f32]` dot product, hot: 32.17 ns at 768 dimensions, 64.13 ns at
 
 The run above measured offsets 0, 4 and 5 in the same order every round, so
 drift within a round could favour one position. `vector-align` now starts
-round `r` at variant `r mod 3` and records every round's sample. The repeat,
+round `r` at variant `r mod n`, `n` being the number of variants in the group
+(seven hot, six cold: the offsets of both kernels and the typed kernel), and
+records every round's sample. The repeat,
 on the same laptop with more load (offset-0 times 10 % to 70 % higher than
 above):
 
@@ -159,7 +164,8 @@ above):
 | l2 | 1536 | cold | 326.39 | 328.70 | 327.32 | 1.003 |
 
 The ratios scatter from 0.78 to 1.09 with no consistent sign: offset 5 is
-not reliably slower on the M6, which is what the first run found, but this
-host's noise bounds the claim to about ±10 %. The server-core gaps in the EC2
-report (+31 % to +71 % hot) are well outside that. "Cold" picks records at random from a 1 GiB arena per offset: most of a
+not reliably slower on the M6, as in the first run, but this host's noise in
+the repeat (one ratio at 0.78) is too large to bound the effect closely.
+
+"Cold" picks records at random from a 1 GiB arena per offset: most of a
 cold distance is waiting for memory.

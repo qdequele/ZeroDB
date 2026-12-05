@@ -96,7 +96,7 @@ come from the fixed bench.
   5 against offset 0 costs +38 % to +71 % on Graviton4 and +31 % to +49 % on
   Sapphire Rapids with AVX2. Offset 4 is not free either: +8 % to +23 % and
   +16 % to +27 %. Out of cache, the gap is +7 % to +11 % on Graviton4 and
-  +1 % to +3 % on x86. Apple M6 shows at most +3 % (macOS report).
+  +1 % to +3 % on x86. Apple M6 shows no consistent gap, in two noisy laptop runs (macOS report).
 - **A typed `&[f32]` kernel runs at the speed of the aligned byte kernel**
   everywhere: what helps is the alignment, not the type.
 
