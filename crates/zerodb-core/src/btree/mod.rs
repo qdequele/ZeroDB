@@ -197,7 +197,10 @@ fn map_pages(
         return Err(too_small);
     }
     // `avail * ps <= map.len() - base`, so neither overflows.
-    map.get(base, avail as usize * ps).ok_or(too_small)
+    let bytes = map.get(base, avail as usize * ps).ok_or(too_small)?;
+    #[cfg(zerodb_page_trace)]
+    crate::page_trace::pages_read(map.as_ptr(), pgno, avail, psize);
+    Ok(bytes)
 }
 
 /// The leaf view of `pgno` from `src`. A memo hit on a map page skips the
