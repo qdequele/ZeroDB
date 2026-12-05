@@ -166,7 +166,11 @@ same ratios (offset 5 ÷ offset 0):
 | Sapphire Rapids, AVX2 | 1.31–1.49 | 1.33–1.49 | 1.01–1.03 | 1.01–1.03 |
 | Sapphire Rapids, SSE2 | 1.07–1.23 | 1.08–1.23 | 1.01–1.02 | 1.00–1.03 |
 
-The order did not bias the server results. Absolute x86 times are 10 % to
+The order did not bias the server results. The rotated runs' JSON lines,
+with every round's sample, are kept in
+[2026-12-05-vector-align-rotated/](2026-12-05-vector-align-rotated/):
+`graviton4-neon.jsonl`, `sapphire-rapids-avx2.jsonl`,
+`sapphire-rapids-sse2.jsonl`, and the M6 repeat, `apple-m6-neon.jsonl`. Absolute x86 times are 10 % to
 27 % higher on the second `c7i` instance, for every offset alike.
 
 Graviton4 (Neoverse-V2, NEON):
