@@ -119,15 +119,22 @@ struct Aligned {
 }
 
 impl Aligned {
-    fn new(len: usize, rng: &mut Rng) -> Aligned {
-        // Small finite floats, so no kernel meets NaN or infinity.
-        let mut buf = Vec::with_capacity(len + 64);
-        while buf.len() < len + 64 {
+    /// `len` bytes of small finite floats, so no kernel meets NaN, infinity
+    /// or a subnormal, starting `shift` bytes after a 64-byte boundary. A
+    /// kernel reading at offset `shift + 4k` reads whole floats; one reading
+    /// at another offset would read shifted bit patterns, which are often
+    /// subnormal and slow on x86. Each offset therefore gets its own buffer,
+    /// filled from the same seed.
+    fn new(len: usize, seed: u64, shift: usize) -> Aligned {
+        let mut rng = Rng(seed);
+        let mut buf = Vec::with_capacity(len + 256);
+        let base = (64 - buf.as_ptr() as usize % 64) % 64;
+        buf.resize(base + shift, 0);
+        while buf.len() < base + len + 64 {
             let f = (rng.next() % 2001) as f32 / 1000.0 - 1.0;
             buf.extend_from_slice(&f.to_ne_bytes());
         }
-        buf.truncate(len + 64);
-        let base = (64 - buf.as_ptr() as usize % 64) % 64;
+        assert_eq!(buf.as_ptr() as usize % 64, (64 - base) % 64, "no reallocation");
         Aligned { buf, base }
     }
 
@@ -208,10 +215,21 @@ fn main() {
     for dims in [768usize, 1536] {
         let len = 4 * dims;
         // Hot: two vectors in L1, at the same offset from a 64-byte boundary.
-        let hot = Aligned::new(2 * (len + 128), &mut rng);
+        let seed = rng.next();
+        let hot: Vec<Aligned> = OFFSETS.iter().map(|&o| Aligned::new(2 * (len + 128), seed, o)).collect();
         let iters = 400_000_000 / len;
         let a32: Vec<f32> = (0..dims).map(|i| (i % 7) as f32 * 0.1).collect();
         let b32: Vec<f32> = (0..dims).map(|i| (i % 5) as f32 * 0.1).collect();
+        // Every offset holds the same floats, so every kernel must return the
+        // same result at every offset.
+        for k in [Kernel::Dot, Kernel::L2] {
+            let r: Vec<f32> = OFFSETS
+                .iter()
+                .zip(&hot)
+                .map(|(&o, h)| run(k, h.at(o, len), h.at(len + 128 + o, len)))
+                .collect();
+            assert!(r.iter().all(|x| x.is_normal() && *x == r[0]), "{} differs by offset: {r:?}", k.name());
+        }
         let mut hot_variants: Vec<(Kernel, usize)> = Vec::new();
         for k in [Kernel::Dot, Kernel::L2] {
             for off in OFFSETS {
@@ -229,8 +247,9 @@ fn main() {
                     }
                 }
                 _ => {
-                    let a = hot.at(black_box(off), len);
-                    let b = hot.at(black_box(len + 128 + off), len);
+                    let h = &hot[OFFSETS.iter().position(|&o| o == off).unwrap()];
+                    let a = h.at(black_box(off), len);
+                    let b = h.at(black_box(len + 128 + off), len);
                     for _ in 0..iters {
                         s += run(k, black_box(a), black_box(b));
                     }
@@ -247,8 +266,9 @@ fn main() {
         // Every record starts on a 64-byte boundary plus `off`.
         let stride = (len + 64).next_multiple_of(64);
         let n = (arena_mib << 20) / stride;
-        let arena = Aligned::new(n * stride + 64, &mut rng);
-        let query = Aligned::new(len + 64, &mut rng);
+        let seed = rng.next();
+        let arenas: Vec<Aligned> = OFFSETS.iter().map(|&o| Aligned::new(n * stride + 64, seed, o)).collect();
+        let query = Aligned::new(len + 64, rng.next(), 0);
         let picks: Vec<usize> = (0..1_000_000usize.min(n * 4)).map(|_| rng.below(n as u64) as usize).collect();
         let mut cold_variants: Vec<(Kernel, usize)> = Vec::new();
         for k in [Kernel::Dot, Kernel::L2] {
@@ -258,6 +278,7 @@ fn main() {
         }
         let q = query.at(0, len);
         let cold_samples = interleaved(rounds, &cold_variants, |&(k, off)| {
+            let arena = &arenas[OFFSETS.iter().position(|&o| o == off).unwrap()];
             let t = Instant::now();
             let mut s = 0f32;
             for &p in &picks {
