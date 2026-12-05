@@ -197,7 +197,14 @@ fn map_pages(
         return Err(too_small);
     }
     // `avail * ps <= map.len() - base`, so neither overflows.
-    map.get(base, avail as usize * ps).ok_or(too_small)
+    let len = avail as usize * ps;
+    // A region filled on demand lends only resident bytes (ADR-0050).
+    map.ensure_resident(base, len)
+        .map_err(|e| PageError::FetchFailed {
+            pgno,
+            kind: e.kind(),
+        })?;
+    map.get(base, len).ok_or(too_small)
 }
 
 /// The leaf view of `pgno` from `src`. A memo hit on a map page skips the

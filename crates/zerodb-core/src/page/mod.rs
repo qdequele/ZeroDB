@@ -38,6 +38,7 @@ mod overflow;
 // validated/trusted view accessors.
 #[allow(unsafe_code)]
 mod raw;
+mod resident;
 mod tree;
 // ADR-0014: declares the one `unsafe fn` that opts an env out of cell
 // validation; it contains no unsafe operation.
@@ -53,6 +54,7 @@ pub use meta::{
     DBRECORD_LEN,
 };
 pub use overflow::{write_overflow_head, OverflowRef};
+pub use resident::{Residency, UnitSource};
 pub(crate) use tree::{
     copy_tree_page, even, BIGDATA_VALUE_LEN, BRANCH_NODE_HEADER, LEAF_NODE_HEADER,
 };
@@ -337,6 +339,16 @@ pub enum PageError {
     /// a corrupt `depth` (SPEC 03 INV-7). Refused instead of looping.
     #[error("tree descent deeper than the recorded depth (cycle or corrupt depth)")]
     TreeTooDeep,
+
+    /// A page of a region filled on demand (ADR-0050) could not be made
+    /// resident: its fetch failed. Not corruption; a later read may succeed.
+    #[error("page {pgno} could not be fetched: {kind}")]
+    FetchFailed {
+        /// The first page of the read that needed the fetch.
+        pgno: u64,
+        /// The kind of the fetch error.
+        kind: std::io::ErrorKind,
+    },
 
     /// A tree page (leaf or branch) was expected; the page has another type.
     #[error("expected a leaf or branch page, found {found:?}")]
