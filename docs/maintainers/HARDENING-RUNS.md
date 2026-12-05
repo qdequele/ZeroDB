@@ -91,7 +91,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 . "$HOME/.cargo/env"
 rustup toolchain install nightly
 cargo install cargo-fuzz --version 0.13.2 --locked
-cargo install just --version 1.58.0 --locked
+cargo install just --version 1.59.0 --locked
 git clone https://github.com/qdequele/ZeroDB.git && cd ZeroDB
 ```
 
