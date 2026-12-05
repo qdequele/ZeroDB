@@ -1,0 +1,34 @@
+# vector-layout — the measurement spikes of ADR-0050 (dense records) and
+# ADR-0051 (aligned values). See README.md.
+#
+# Standalone, like kv-compare: its own `[workspace]`, so the real LMDB crate it
+# links for the comparison never enters the ZeroDB workspace or its
+# dependency allowlist.
+[package]
+name = "vector-layout"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+# ZeroDB through its heed surface, the way hannoy uses it.
+heed_zerodb = { package = "heed", path = "../../crates/heed-zerodb" }
+# LMDB: heed 0.22.1 vendors the Meilisearch LMDB fork (lmdb-master-sys 0.2.6).
+heed = "=0.22.1"
+libc = "0.2"
+
+[[bin]]
+name = "vector-layout"
+path = "src/main.rs"
+
+[[bin]]
+name = "vector-align"
+path = "src/bin/vector-align.rs"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+debug = 1

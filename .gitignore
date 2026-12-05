@@ -12,3 +12,5 @@ __pycache__/
 /.claude/
 # kv-compare raw runs; published results are copied into benches/results/.
 /benches/kv-compare/results/
+# vector-layout raw runs; published results are copied into benches/results/.
+/benches/vector-layout/results/
