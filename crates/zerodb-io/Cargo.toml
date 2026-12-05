@@ -27,3 +27,7 @@ fault = []
 # discipline runs under miri (ADR-0021). Test infrastructure: the
 # zerodb-core / heed-zerodb dev-deps enable it; consumer builds never do.
 test-backing = []
+
+[lints.rust]
+# Set by `just page-trace` and by builds that measure page accesses.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(zerodb_page_trace)"] }

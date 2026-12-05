@@ -17,3 +17,7 @@ zerodb-io = { path = "../zerodb-io", version = "=0.2.0" }
 # EAGAIN for the PREV_SNAPSHOT joiner refusal and EROFS for a writable open on
 # read-only media (ADR-0023, `Env::open`); allowlisted (CONTRIBUTING.md).
 libc.workspace = true
+
+[lints.rust]
+# Set by `just page-trace` and by builds that measure page accesses.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(zerodb_page_trace)"] }

@@ -87,6 +87,7 @@ Awaiting a decision. Nothing here is implemented in `main`.
 | 0049 | [A typed layer over the native API (`zerodb-typed`)](adr/0049-typed-native-api.md) | Proposed (spike only) | Public API, dependencies |
 | 0050 | [Dense, offset-addressed storage for fixed-width records (vectors)](adr/0050-fixed-width-record-arrays.md) | Proposed; steady state: chunking wins 2.4–2.6× at 1024 dims, loses 0.69–0.87× at 768 (page-crossing records); at 16 KiB, chunks beat items but items on 4 KiB pages stay fastest at 768; layout per record size open; no format change approved | Vectors, hannoy, on-disk format |
 | 0051 | [Aligned value reads, for zero-copy vectors](adr/0051-aligned-values.md) | Proposed: Option A in full; offset 5 costs 31–71 % in cache on Graviton4 and x86-64 (AVX2); no format change | Vectors, hannoy, dirty pages |
+| 0052 | [A lazy backing: pages fetched on demand, with asynchronous prefetch](adr/0052-lazy-backing.md) | Draft, awaiting approval | Read path, concurrency, `unsafe` policy, beyond LMDB |
 
 ## Measured and not adopted
 
