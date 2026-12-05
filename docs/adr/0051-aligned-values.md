@@ -10,7 +10,8 @@
   Graviton4 (NEON) and +31 % to +49 % on Sapphire Rapids (AVX2); offset 4
   costs +8 % to +27 %. Out of cache, +1 % to +11 %. Apple M6: no consistent gap
   in two laptop runs (−2 % to +3 %, then a noisier −22 % to +9 %).
-  The decision's "measurable" branch.
+  The decision's "measurable" branch. A repeat with the variant order
+  rotated each round gave the same server ratios.
 - Related: ADR-0050 (dense fixed-width records), ADR-0002 §D8 and ADR-0045
   (format version), ADR-0017 (spilled dirty pages), ADR-0021 (in-place
   `WRITE_MAP`).

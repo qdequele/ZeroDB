@@ -290,11 +290,23 @@ What this settles:
   within 10 % in all four cases, so a consumer can pick the layout per record
   size and page size from file sizes it can compute.
 
+### 16 KiB ZeroDB pages, 768 dimensions (Graviton4)
+
+| | Item, 4 KiB | Item, 16 KiB | Chunk, 4 KiB | Chunk, 16 KiB |
+|---|---|---|---|---|
+| Cold gets/s (disk reads per record) | 1,727 (1.01) | 100 (3.41) | 958 (1.88) | 948 (1.88) |
+| Steady gets/s, uniform | 6,083 (0.49) | 1,966 (1.53) | 5,288 (0.57) | 5,283 (0.57) |
+| Steady gets/s, Zipf 0.99 | 31,399 | 6,819 | 21,770 | 21,749 |
+
+The chunk layout does not change: a chunk is one contiguous overflow run,
+read through the map in 4 KiB OS pages. The item layout gets three times
+worse, because a 768-dimension record becomes an inline leaf value that
+crosses OS pages and needs its leaf and branch pages read too. So 16 KiB
+pages do not reverse the 768-dimension result; items on 4 KiB pages stay the
+fastest layout there.
+
 Still unmeasured: hannoy's own access pattern (graph layers and links as well
-as vectors), and the item layout at 16 KiB ZeroDB pages, where 768-dimension
-records are inline. 16 KiB pages do not change the dense chunk's misses: a
-chunk is one contiguous overflow run, read through the map in 4 KiB OS
-pages.
+as vectors).
 
 ## Consequences
 

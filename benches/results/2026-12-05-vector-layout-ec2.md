@@ -15,7 +15,10 @@
     alignment on x86-64.
 - Rust 1.100.1. Commit `36d1c16` (the `vector-align` fix below) for the cold
   and alignment runs; `d48296c` (Zipf reads, interval lines, `steady.sh`) for
-  the steady-state run, on a second `c8g.xlarge` launched the same way.
+  the steady-state run, on a second `c8g.xlarge` launched the same way;
+  `9730580` (variant order rotated each round) for the 16 KiB-page run and
+  the rotated alignment repeat, on a third `c8g.xlarge` and a second
+  `c7i.xlarge`.
 - Companion report, same spikes on an Apple M6 laptop, warm cache:
   [2026-12-05-vector-layout-macos.md](2026-12-05-vector-layout-macos.md).
 
@@ -152,10 +155,19 @@ ratios are in the macOS report (0.13× to 0.43×).
 
 ## Alignment, nanoseconds per distance, minimum of 15 rounds
 
-These runs measured offsets 0, 4 and 5 in the same order every round (the
-bench now rotates it; see the macOS report). Within-round drift of that size
-would not produce the 30 % to 70 % hot gaps below, and offset 4, measured
-between 0 and 5, lands between them every time.
+The tables below measured offsets 0, 4 and 5 in the same order every round.
+A repeat with the order rotated each round, and every round's sample kept
+(`samples` in the JSON lines), on fresh instances of the same types, gives the
+same ratios (offset 5 ÷ offset 0):
+
+| Host | Hot, fixed order | Hot, rotated | Cold, fixed order | Cold, rotated |
+|---|---|---|---|---|
+| Graviton4, NEON | 1.38–1.71 | 1.38–1.72 | 1.07–1.11 | 1.04–1.10 |
+| Sapphire Rapids, AVX2 | 1.31–1.49 | 1.33–1.49 | 1.01–1.03 | 1.01–1.03 |
+| Sapphire Rapids, SSE2 | 1.07–1.23 | 1.08–1.23 | 1.01–1.02 | 1.00–1.03 |
+
+The order did not bias the server results. Absolute x86 times are 10 % to
+27 % higher on the second `c7i` instance, for every offset alike.
 
 Graviton4 (Neoverse-V2, NEON):
 
@@ -205,16 +217,41 @@ upper bound of what alignment can cost. "Cold" picks records at random from a
 1 GiB arena per offset, where a distance mostly waits on memory. A hannoy
 search over a cached index sits between the two.
 
+## 16 KiB ZeroDB pages, 768 dimensions (Graviton4, 1 GiB memory limit)
+
+Same methods as the 4 KiB runs above: `COLD=1 VARIANTS=zerodb:16 DIMS=768
+./run.sh`, then `PAGE_KIB=16 CASES=768:1G ./steady.sh`. At 16 KiB a
+768-dimension item is an inline leaf value, not an overflow page.
+
+| | Item, 4 KiB | Item, 16 KiB | Chunk, 4 KiB | Chunk, 16 KiB |
+|---|---:|---:|---:|---:|
+| File MiB | 1,966 | 1,955 | 1,496 | 1,587 |
+| Cold gets/s (disk reads per record) | 1,727 (1.01) | 100 (3.41) | 958 (1.88) | 948 (1.88) |
+| Steady gets/s, uniform (disk reads per record) | 6,083 (0.49) | 1,966 (1.53) | 5,288 (0.57) | 5,283 (0.57) |
+| Steady gets/s, Zipf 0.99 | 31,399 (0.096) | 6,819 (0.44) | 21,770 (0.138) | 21,749 (0.138) |
+| Updates not in cache, records/s (batch 1 / 100) | 88,529 / 83,359 | 515 / 555 | 46 / 55 | 43 / 52 |
+
+- **The chunk layout is unchanged**, as expected: it is one contiguous
+  overflow run, read through the map in 4 KiB OS pages, whatever the ZeroDB
+  page size.
+- **The item layout gets three times worse.** An inline record sits at any
+  offset in a 16 KiB leaf, so it crosses OS pages like a chunked one, and a
+  lookup also reads the leaf's header and slot array and the branch pages
+  above it: 3.4 disk reads per cold get against 1.0, 1.5 per steady get
+  against 0.49. An update has to read its leaf, where a 4 KiB overflow record
+  is replaced without a read.
+- **The 768-dimension winner does not change**: items on 4 KiB pages stay
+  fastest. At 16 KiB, chunks beat items 2.7× (uniform) and 3.2× (Zipf) only
+  because 16 KiB items are worse.
+- The cold item get rate (100/s) is lower than its 3.4 disk reads at about
+  0.57 ms each would allow (about 500/s); the 200-record search reads 385
+  records/s at 3.1 reads each. This run does not explain the gap.
+
 ## What is not measured
 
 - hannoy's own access pattern. The steady-state run uses uniform and Zipf
   reads of single records; a hannoy search reads its graph's upper layers and
   entry points far more often, and links as well as vectors.
-- Other ZeroDB page sizes. A chunk is one contiguous overflow run whatever
-  the page size, and a miss through the map reads 4 KiB OS pages, so 16 KiB
-  ZeroDB pages leave the dense chunk's misses as they are (12 of its 64
-  records also cross a 16 KiB boundary). They change the item layout, whose
-  768-dimension records become inline leaf values.
 - Page-aware placement: records placed so that none crosses a 4 KiB OS page.
   At 768 dimensions that is one record per page, the item layout's density, so
   it cannot beat the item layout there.
