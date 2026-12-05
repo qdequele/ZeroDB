@@ -553,16 +553,32 @@ fn read_phase(a: &Args, g: &Geometry, store: &dyn Store, per_op: usize) -> Outco
     out
 }
 
+/// `v` as a JSON string literal, quotes included.
+fn json_str(v: &str) -> String {
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('"');
+    for c in v.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// One `interval` line on stdout and in `--out`.
 fn interval_line(a: &Args, t: f64, records_per_sec: f64, ios_per_record: Option<f64>) {
     let line = format!(
-        "{{\"phase\":\"interval\",\"of\":\"{}\",\"layout\":\"{}\",\"dims\":{},\"zipf\":{},\"label\":\"{}\",\
+        "{{\"phase\":\"interval\",\"of\":\"{}\",\"layout\":\"{}\",\"dims\":{},\"zipf\":{},\"label\":{},\
          \"t\":{:.1},\"records_read_per_sec\":{:.1},\"device_read_ios_per_record\":{}}}",
         a.phase,
         if a.layout == Layout::Item { "item" } else { "chunk" },
         a.dims,
         a.zipf,
-        a.label,
+        json_str(&a.label),
         t,
         records_per_sec,
         ios_per_record.map_or("null".to_string(), |v| format!("{v:.3}")),
@@ -675,13 +691,13 @@ fn report(
     let mut s = String::new();
     write!(
         s,
-        "{{\"engine\":\"{}\",\"layout\":\"{}\",\"phase\":\"{}\",\"label\":\"{}\",\"records\":{},\
+        "{{\"engine\":\"{}\",\"layout\":\"{}\",\"phase\":\"{}\",\"label\":{},\"records\":{},\
          \"dims\":{},\"record_bytes\":{},\"chunk\":{},\"page_kib\":{},\"read_ahead\":{},\
          \"threads\":{},\"batch\":{},\"per_txn\":{},\"zipf\":{},\"warmup\":{},\"secs\":{:.3},",
         a.engine,
         layout,
         a.phase,
-        a.label,
+        json_str(&a.label),
         a.records,
         a.dims,
         g.record,

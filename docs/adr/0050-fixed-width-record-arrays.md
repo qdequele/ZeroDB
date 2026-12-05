@@ -239,7 +239,8 @@ What this changes:
   the item layout, one record per overflow page, costs one. The 25 % of each
   item page that holds no data is what keeps a record in one page.
 - **The gain from chunking is cache capacity only**: 24 % (768) to 49 %
-  (1,024) fewer pages for the same vectors. Whether more hits outweigh dearer
+  (1,024) fewer pages for the same vectors, so 31 % to 98 % more vectors in
+  the same memory. Whether more hits outweigh dearer
   misses depends on the hit rate, which this run, cold for 30 s over uniform
   random ids, does not reach. At 1,024 dimensions, where misses cost the same
   in both layouts, chunking can only win; at 768 it can lose.
@@ -248,10 +249,12 @@ What this changes:
   what the build has settled) becomes a requirement, not an option.
 - **Records should not cross pages.** A chunk layout that pads the stride to
   avoid page crossings (at 768 dimensions, one record per 4 KiB page) costs a
-  miss one read but gives back the density. A layout that packs records whose
-  size divides the page well (binary-quantized vectors, 1,536 dimensions at
-  6,149 bytes in 8 KiB) keeps both. Chunking pays most where the item layout
-  wastes most: 1,024 dimensions, and inline values in half-full leaves.
+  miss one read but gives back the density. Only records whose size divides
+  the 4 KiB OS page (binary-quantized vectors of 96 or 128 bytes, say) keep
+  both at a dense stride; a dense stride of any other size crosses pages, and
+  page-aware padding costs density in proportion. Chunking pays most where
+  the item layout wastes most: 1,024 dimensions, and inline values in
+  half-full leaves.
 
 ### Steady state (Graviton4, ZeroDB 4 KiB pages, cache settled)
 
@@ -269,8 +272,8 @@ What this settles:
 
 - **Chunking pays exactly where the item layout wastes pages.** A
   1,024-dimension record (4,101 bytes) takes two 4 KiB overflow pages in the
-  item layout, so chunks cache 49 % more records and win 2.4–2.6×. A
-  768-dimension record fills 75 % of one page; chunks cache only 24 % more and
+  item layout, so chunks cache 98 % more records and win 2.4–2.6×. A
+  768-dimension record fills 75 % of one page; chunks cache only 31 % more and
   each miss reads 1.88 pages, so they lose.
 - **A skewed workload does not change the winner**: Zipf reads cut every miss
   rate, by the same factor for both layouts.
@@ -280,8 +283,10 @@ What this settles:
   size and page size from file sizes it can compute.
 
 Still unmeasured: hannoy's own access pattern (graph layers and links as well
-as vectors), and 16 KiB pages, where five 768-dimension records fit a page
-without crossing.
+as vectors), and the item layout at 16 KiB ZeroDB pages, where 768-dimension
+records are inline. 16 KiB pages do not change the dense chunk's misses: a
+chunk is one contiguous overflow run, read through the map in 4 KiB OS
+pages.
 
 ## Consequences
 

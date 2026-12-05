@@ -56,6 +56,7 @@ a typed `&[f32]` kernel shows what a zero-copy view would run at.
 
 ```sh
 cargo build --release
+mkdir -p results
 "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"/release/vector-align --out results/align.jsonl
 ```
 

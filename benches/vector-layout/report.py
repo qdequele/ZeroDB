@@ -14,7 +14,10 @@ def main(path):
     rows = [json.loads(line) for line in open(path)]
     by = defaultdict(dict)
     for r in rows:
-        k = (r["dims"], variant(r), r["layout"])
+        if r["phase"] == "interval":  # steady.sh progress lines
+            continue
+        label = f" [{r['label']}]" if r.get("label") else ""
+        k = (r["dims"], variant(r) + label, r["layout"])
         phase = r["phase"] if r["phase"] != "update" else f"update{r['batch']}"
         by[k][phase] = r
 

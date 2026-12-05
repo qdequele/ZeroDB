@@ -51,7 +51,10 @@ for case in "${CASES[@]}"; do
         "$BIN" load "${common[@]}" --out "$OUT/results.jsonl" >> "$OUT/run.log" 2>&1
         for zipf in "${ZIPFS[@]}"; do
             sync
-            sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+            if ! sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'; then
+                echo "$(date -u +%T) SKIPPED $dims $layout zipf=$zipf (page-cache drop failed)" >> "$OUT/STATUS"
+                continue
+            fi
             echo "$(date -u +%T) get $dims $layout zipf=$zipf cap=$cap" >> "$OUT/STATUS"
             sudo -E systemd-run --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 \
                 "$BIN" get "${common[@]}" --threads "$THREADS" --zipf "$zipf" \

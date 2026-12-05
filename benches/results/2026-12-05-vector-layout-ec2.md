@@ -77,14 +77,15 @@ come from the fixed bench.
   1,024 dimensions both layouts read about two pages per record and are within
   5 %.
 - So the density gain helps only through the cache: 24 % (768) to 49 %
-  (1,024) fewer pages for the same vectors, hence more vectors cached in the
-  same memory. This run, uniform random reads over a data set 1.5 to 3.8
+  (1,024) fewer pages for the same vectors, hence 31 % to 98 % more vectors
+  cached in the same memory (the file-size ratios, 1,966 ÷ 1,496 and
+  3,919 ÷ 1,984). This run, uniform random reads over a data set 1.5 to 3.8
   times the memory limit, starting cold for 30 s, measures the miss cost, not
   that steady state.
 - **Steady state: chunking wins at 1,024 dimensions and loses at 768.** With
   the cache settled, chunked gets are 2.6× (uniform) and 2.4× (Zipf) as fast
-  at 1,024 dimensions, and 0.87× and 0.69× at 768. The cache holds 49 % more
-  records at 1,024 and only 24 % more at 768, which does not make up for the
+  at 1,024 dimensions, and 0.87× and 0.69× at 768. The same memory caches 98 % more
+  records at 1,024 and only 31 % more at 768, which does not make up for the
   1.88 pages a 768-dimension chunked miss reads. Disk reads per record follow
   `(1 − memory ÷ file size) × pages read per miss` within 10 % (uniform), so
   the winner for another record size can be estimated without a run.
@@ -151,6 +152,11 @@ ratios are in the macOS report (0.13× to 0.43×).
 
 ## Alignment, nanoseconds per distance, minimum of 15 rounds
 
+These runs measured offsets 0, 4 and 5 in the same order every round (the
+bench now rotates it; see the macOS report). Within-round drift of that size
+would not produce the 30 % to 70 % hot gaps below, and offset 4, measured
+between 0 and 5, lands between them every time.
+
 Graviton4 (Neoverse-V2, NEON):
 
 | Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
@@ -204,8 +210,12 @@ search over a cached index sits between the two.
 - hannoy's own access pattern. The steady-state run uses uniform and Zipf
   reads of single records; a hannoy search reads its graph's upper layers and
   entry points far more often, and links as well as vectors.
-- Other page sizes: at 16 KiB ZeroDB pages, five 768-dimension records fit a
-  page without crossing (94 % of it), which may change the 768 result.
-- A chunk stride that never crosses a page (one 768-dimension record per
-  4 KiB page), which would give back the item layout's density.
+- Other ZeroDB page sizes. A chunk is one contiguous overflow run whatever
+  the page size, and a miss through the map reads 4 KiB OS pages, so 16 KiB
+  ZeroDB pages leave the dense chunk's misses as they are (12 of its 64
+  records also cross a 16 KiB boundary). They change the item layout, whose
+  768-dimension records become inline leaf values.
+- Page-aware placement: records placed so that none crosses a 4 KiB OS page.
+  At 768 dimensions that is one record per page, the item layout's density, so
+  it cannot beat the item layout there.
 - Alignment inside a real hannoy search rather than a kernel loop.

@@ -27,9 +27,10 @@
 //! ```
 //!
 //! Every variant of a group is measured once per round, in turn, so drift
-//! (CPU frequency, a move between core types) affects all of them alike.
+//! (CPU frequency, a move between core types) affects all of them alike; the
+//! order rotates from round to round, so no variant always runs first.
 //! Prints one JSON line per variant: the minimum and the median over the
-//! rounds of the nanoseconds per distance.
+//! rounds of the nanoseconds per distance, and every round's sample.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -153,8 +154,9 @@ const OFFSETS: [usize; 3] = [0, 4, 5];
 
 /// Measure every variant once per round, in turn, after one unrecorded
 /// warm-up round, so slow drift (frequency, core migration) spreads over all
-/// variants alike instead of landing on whichever ran first. Returns the
-/// samples of each variant.
+/// variants alike instead of landing on whichever ran first. Round `r` starts
+/// at variant `r mod n`, so no variant keeps the same position within a
+/// round. Returns the samples of each variant, in round order.
 fn interleaved<V>(
     rounds: usize,
     variants: &[V],
@@ -162,8 +164,9 @@ fn interleaved<V>(
 ) -> Vec<Vec<f64>> {
     let mut samples = vec![Vec::with_capacity(rounds); variants.len()];
     for round in 0..=rounds {
-        for (i, v) in variants.iter().enumerate() {
-            let ns = measure(v);
+        for j in 0..variants.len() {
+            let i = (round + j) % variants.len();
+            let ns = measure(&variants[i]);
             if round > 0 {
                 samples[i].push(ns);
             }
@@ -341,9 +344,12 @@ fn line(
 ) -> String {
     let s = sorted(samples);
     let (min, med) = (s[0], s[s.len() / 2]);
+    let raw: Vec<String> = samples.iter().map(|ns| format!("{ns:.2}")).collect();
     format!(
         "{{\"arch\":\"{arch}\",\"cache\":\"{cache}\",\"kernel\":\"{kernel}\",\"dims\":{dims},\
-         \"offset\":{offset},\"ns_min\":{min:.2},\"ns_median\":{med:.2},\"rounds\":{}}}",
-        s.len()
+         \"offset\":{offset},\"ns_min\":{min:.2},\"ns_median\":{med:.2},\"rounds\":{},\
+         \"samples\":[{}]}}",
+        s.len(),
+        raw.join(",")
     )
 }

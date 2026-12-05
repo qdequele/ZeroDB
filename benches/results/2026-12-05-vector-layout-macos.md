@@ -137,5 +137,29 @@ plausible but were not a measurement of alignment.
 | l2 | 1536 | cold | 288.62 | 292.80 | 291.00 | 1.008 |
 
 Typed `&[f32]` dot product, hot: 32.17 ns at 768 dimensions, 64.13 ns at
-1,536. "Cold" picks records at random from a 1 GiB arena per offset: most of a
+1,536.
+
+### Repeat with the order rotated each round
+
+The run above measured offsets 0, 4 and 5 in the same order every round, so
+drift within a round could favour one position. `vector-align` now starts
+round `r` at variant `r mod 3` and records every round's sample. The repeat,
+on the same laptop with more load (offset-0 times 10 % to 70 % higher than
+above):
+
+| Kernel | Dims | Cache | Offset 0 | Offset 4 | Offset 5 | 5 ÷ 0 |
+|---|---:|---|---:|---:|---:|---:|
+| dot | 768 | hot | 47.52 | 34.65 | 37.03 | 0.779 |
+| l2 | 768 | hot | 45.07 | 42.87 | 41.88 | 0.929 |
+| dot | 768 | cold | 333.70 | 348.91 | 343.33 | 1.029 |
+| l2 | 768 | cold | 324.99 | 347.08 | 355.33 | 1.093 |
+| dot | 1536 | hot | 71.72 | 79.60 | 72.99 | 1.018 |
+| l2 | 1536 | hot | 96.42 | 97.72 | 89.94 | 0.933 |
+| dot | 1536 | cold | 328.95 | 331.85 | 332.33 | 1.010 |
+| l2 | 1536 | cold | 326.39 | 328.70 | 327.32 | 1.003 |
+
+The ratios scatter from 0.78 to 1.09 with no consistent sign: offset 5 is
+not reliably slower on the M6, which is what the first run found, but this
+host's noise bounds the claim to about ±10 %. The server-core gaps in the EC2
+report (+31 % to +71 % hot) are well outside that. "Cold" picks records at random from a 1 GiB arena per offset: most of a
 cold distance is waiting for memory.

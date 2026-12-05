@@ -57,7 +57,10 @@ run() {
 read_phase() {
     if [ "$COLD" = 1 ]; then
         sync
-        sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+        if ! sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'; then
+            echo "$(date -u +%T) SKIPPED cold $* (page-cache drop failed)" >> "$OUT/STATUS"
+            return
+        fi
         echo "$(date -u +%T) cold $*" >> "$OUT/STATUS"
         sudo -E systemd-run --scope -q -p MemoryMax="$MEM_CAP" -p MemorySwapMax=0 \
             "$BIN" "$@" --label cold --out "$OUT/results.jsonl" >> "$OUT/run.log" 2>&1 \

@@ -101,7 +101,8 @@ the page. The setting is persisted in `DBRecord.flags`.
 
 - **Format:** an older reader would read the padding as value bytes, so
   `format_version` goes to 4 (ADR-0002 §D8). INV-21 changes for that field.
-- **Cost:** up to `n − 2` bytes per entry, and the inline threshold
+- **Cost:** up to `n − 1` bytes per entry (`n − 2` when the key size is
+  even), and the inline threshold
   (`max_node_size`) and the split and merge size accounting (SPEC 03) take the
   padding into account. Every cell writer and the `check` walker change.
 - **No LMDB counterpart:** off by default, outside the oracle.
