@@ -85,6 +85,7 @@ Awaiting a decision. Nothing here is implemented in `main`.
 | 0046 | [Windows support](adr/0046-windows-support.md) | Draft, awaiting approval (#183) | Platforms, concurrency, durability, dependencies, `unsafe` policy |
 | 0048 | [heed 0.23 support in the heed adapter](adr/0048-heed-0-23-adapter.md) | Proposed (spike only) | heed integration, consumers |
 | 0049 | [A typed layer over the native API (`zerodb-typed`)](adr/0049-typed-native-api.md) | Proposed (spike only) | Public API, dependencies |
+| 0052 | [A lazy backing: pages fetched on demand, with asynchronous prefetch](adr/0052-lazy-backing.md) | Draft, awaiting approval | Read path, concurrency, `unsafe` policy, beyond LMDB |
 
 ## Measured and not adopted
 
