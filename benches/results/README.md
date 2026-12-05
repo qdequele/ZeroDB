@@ -20,6 +20,7 @@ are still in git history (for example at commit `e0fd466`).
 | ZeroDB against LMDB, operation by operation | `just bench` (the criterion ladder in `crates/zerodb-oracle/benches/engine_comparison/`) |
 | ZeroDB before and after a change, with LMDB as the reference | `just bench-ab` |
 | ZeroDB against other embedded stores (LMDB, fjall, RocksDB, redb, SQLite) | [`benches/kv-compare`](../kv-compare/README.md) |
+| Vector storage layouts and vector alignment (ADR-0050, ADR-0051) | [`benches/vector-layout`](../vector-layout/README.md) |
 | Meilisearch and hannoy built on LMDB and on ZeroDB | [docs/maintainers/CONSUMER-GATE.md](../../docs/maintainers/CONSUMER-GATE.md) |
 
 ## Performance ledger

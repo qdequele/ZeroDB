@@ -1,0 +1,295 @@
+//! vector-align: the alignment spike of ADR-0051.
+//!
+//! Does the byte offset at which a vector starts change the cost of a
+//! distance computation over it? The kernels read `f32`s from byte slices the
+//! way hannoy's do: through unaligned loads, 16 lanes at a time, so the
+//! compiler emits SIMD loads that make no alignment assumption (on aarch64
+//! `ldr q`/`ldp q`, on x86-64 `vmovups`). A fourth kernel works on `&[f32]`, the
+//! zero-copy view an aligned value would allow.
+//!
+//! Offsets, from a 64-byte-aligned base:
+//!
+//! - 0: aligned to a cache line, what Qdrant's chunks and an aligned
+//!   record give;
+//! - 4: aligned to `f32` only, enough for a zero-copy `&[f32]` view;
+//! - 5: hannoy's layout today, a 1-byte tag and a 4-byte header before the
+//!   vector.
+//!
+//! Two cache states:
+//!
+//! - `hot`: the same two vectors over and over, both in L1;
+//! - `cold`: one hot query vector against records picked at random from an
+//!   arena much larger than the last-level cache, each record's vector at the
+//!   same offset from a 64-byte boundary.
+//!
+//! ```text
+//! vector-align [--arena-mib M] [--rounds R] [--out FILE]
+//! ```
+//!
+//! Every variant of a group is measured once per round, in turn, so drift
+//! (CPU frequency, a move between core types) affects all of them alike.
+//! Prints one JSON line per variant: the minimum and the median over the
+//! rounds of the nanoseconds per distance.
+
+use std::hint::black_box;
+use std::time::Instant;
+
+const LANES: usize = 16;
+
+/// Dot product of two vectors stored as native-endian `f32` bytes, with no
+/// alignment assumed.
+fn dot_bytes(a: &[u8], b: &[u8]) -> f32 {
+    let mut acc = [0f32; LANES];
+    let (ca, cb) = (a.chunks_exact(4 * LANES), b.chunks_exact(4 * LANES));
+    let (ra, rb) = (ca.remainder(), cb.remainder());
+    for (x, y) in ca.zip(cb) {
+        for l in 0..LANES {
+            let xi = f32::from_ne_bytes(x[4 * l..4 * l + 4].try_into().unwrap());
+            let yi = f32::from_ne_bytes(y[4 * l..4 * l + 4].try_into().unwrap());
+            acc[l] += xi * yi;
+        }
+    }
+    let mut sum: f32 = acc.iter().sum();
+    for (x, y) in ra.chunks_exact(4).zip(rb.chunks_exact(4)) {
+        sum += f32::from_ne_bytes(x.try_into().unwrap()) * f32::from_ne_bytes(y.try_into().unwrap());
+    }
+    sum
+}
+
+/// Squared Euclidean distance over `f32` bytes, no alignment assumed.
+fn l2_bytes(a: &[u8], b: &[u8]) -> f32 {
+    let mut acc = [0f32; LANES];
+    let (ca, cb) = (a.chunks_exact(4 * LANES), b.chunks_exact(4 * LANES));
+    let (ra, rb) = (ca.remainder(), cb.remainder());
+    for (x, y) in ca.zip(cb) {
+        for l in 0..LANES {
+            let xi = f32::from_ne_bytes(x[4 * l..4 * l + 4].try_into().unwrap());
+            let yi = f32::from_ne_bytes(y[4 * l..4 * l + 4].try_into().unwrap());
+            let d = xi - yi;
+            acc[l] += d * d;
+        }
+    }
+    let mut sum: f32 = acc.iter().sum();
+    for (x, y) in ra.chunks_exact(4).zip(rb.chunks_exact(4)) {
+        let d = f32::from_ne_bytes(x.try_into().unwrap()) - f32::from_ne_bytes(y.try_into().unwrap());
+        sum += d * d;
+    }
+    sum
+}
+
+/// Dot product over typed `f32` slices: the zero-copy view of an aligned
+/// value.
+fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0f32; LANES];
+    let (ca, cb) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
+    let (ra, rb) = (ca.remainder(), cb.remainder());
+    for (x, y) in ca.zip(cb) {
+        for l in 0..LANES {
+            acc[l] += x[l] * y[l];
+        }
+    }
+    let mut sum: f32 = acc.iter().sum();
+    for (x, y) in ra.iter().zip(rb) {
+        sum += x * y;
+    }
+    sum
+}
+
+/// SplitMix64.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        ((u128::from(self.next()) * u128::from(n)) >> 64) as u64
+    }
+}
+
+/// A byte buffer and the index of its first 64-byte-aligned byte.
+struct Aligned {
+    buf: Vec<u8>,
+    base: usize,
+}
+
+impl Aligned {
+    fn new(len: usize, rng: &mut Rng) -> Aligned {
+        // Small finite floats, so no kernel meets NaN or infinity.
+        let mut buf = Vec::with_capacity(len + 64);
+        while buf.len() < len + 64 {
+            let f = (rng.next() % 2001) as f32 / 1000.0 - 1.0;
+            buf.extend_from_slice(&f.to_ne_bytes());
+        }
+        buf.truncate(len + 64);
+        let base = (64 - buf.as_ptr() as usize % 64) % 64;
+        Aligned { buf, base }
+    }
+
+    fn at(&self, off: usize, len: usize) -> &[u8] {
+        &self.buf[self.base + off..self.base + off + len]
+    }
+}
+
+const OFFSETS: [usize; 3] = [0, 4, 5];
+
+/// Measure every variant once per round, in turn, after one unrecorded
+/// warm-up round, so slow drift (frequency, core migration) spreads over all
+/// variants alike instead of landing on whichever ran first. Returns the
+/// samples of each variant.
+fn interleaved<V>(rounds: usize, variants: &[V], mut measure: impl FnMut(&V) -> f64) -> Vec<Vec<f64>> {
+    let mut samples = vec![Vec::with_capacity(rounds); variants.len()];
+    for round in 0..=rounds {
+        for (i, v) in variants.iter().enumerate() {
+            let ns = measure(v);
+            if round > 0 {
+                samples[i].push(ns);
+            }
+        }
+    }
+    samples
+}
+
+fn sorted(v: &[f64]) -> Vec<f64> {
+    let mut v = v.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v
+}
+
+#[derive(Clone, Copy)]
+enum Kernel {
+    Dot,
+    L2,
+    DotF32,
+}
+
+impl Kernel {
+    fn name(self) -> &'static str {
+        match self {
+            Kernel::Dot => "dot",
+            Kernel::L2 => "l2",
+            Kernel::DotF32 => "dot_f32",
+        }
+    }
+}
+
+fn run(k: Kernel, a: &[u8], b: &[u8]) -> f32 {
+    match k {
+        Kernel::Dot => dot_bytes(a, b),
+        Kernel::L2 => l2_bytes(a, b),
+        // The typed kernel runs on `&[f32]` slices, not on bytes.
+        Kernel::DotF32 => unreachable!("dot_f32 runs on typed slices"),
+    }
+}
+
+fn main() {
+    let mut arena_mib = 1024usize;
+    let mut rounds = 15usize;
+    let mut out: Option<String> = None;
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let v = it.next().expect("flag value");
+        match flag.as_str() {
+            "--arena-mib" => arena_mib = v.parse().expect("number"),
+            "--rounds" => rounds = v.parse().expect("number"),
+            "--out" => out = Some(v),
+            _ => panic!("unknown flag {flag}"),
+        }
+    }
+    let arch = std::env::consts::ARCH;
+    let mut lines = Vec::new();
+    let mut rng = Rng(0x5eed);
+
+    for dims in [768usize, 1536] {
+        let len = 4 * dims;
+        // Hot: two vectors in L1, at the same offset from a 64-byte boundary.
+        let hot = Aligned::new(2 * (len + 128), &mut rng);
+        let iters = 400_000_000 / len;
+        let a32: Vec<f32> = (0..dims).map(|i| (i % 7) as f32 * 0.1).collect();
+        let b32: Vec<f32> = (0..dims).map(|i| (i % 5) as f32 * 0.1).collect();
+        let mut hot_variants: Vec<(Kernel, usize)> = Vec::new();
+        for k in [Kernel::Dot, Kernel::L2] {
+            for off in OFFSETS {
+                hot_variants.push((k, off));
+            }
+        }
+        hot_variants.push((Kernel::DotF32, 0));
+        let hot_samples = interleaved(rounds, &hot_variants, |&(k, off)| {
+            let t = Instant::now();
+            let mut s = 0f32;
+            match k {
+                Kernel::DotF32 => {
+                    for _ in 0..iters {
+                        s += dot_f32(black_box(&a32), black_box(&b32));
+                    }
+                }
+                _ => {
+                    let a = hot.at(black_box(off), len);
+                    let b = hot.at(black_box(len + 128 + off), len);
+                    for _ in 0..iters {
+                        s += run(k, black_box(a), black_box(b));
+                    }
+                }
+            }
+            black_box(s);
+            t.elapsed().as_nanos() as f64 / iters as f64
+        });
+        for (&(k, off), samples) in hot_variants.iter().zip(hot_samples) {
+            lines.push(line(arch, "hot", k.name(), dims, off, &samples));
+        }
+
+        // Cold: random records from an arena far larger than the caches.
+        // Every record starts on a 64-byte boundary plus `off`.
+        let stride = (len + 64).next_multiple_of(64);
+        let n = (arena_mib << 20) / stride;
+        let arena = Aligned::new(n * stride + 64, &mut rng);
+        let query = Aligned::new(len + 64, &mut rng);
+        let picks: Vec<usize> = (0..1_000_000usize.min(n * 4)).map(|_| rng.below(n as u64) as usize).collect();
+        let mut cold_variants: Vec<(Kernel, usize)> = Vec::new();
+        for k in [Kernel::Dot, Kernel::L2] {
+            for off in OFFSETS {
+                cold_variants.push((k, off));
+            }
+        }
+        let q = query.at(0, len);
+        let cold_samples = interleaved(rounds, &cold_variants, |&(k, off)| {
+            let t = Instant::now();
+            let mut s = 0f32;
+            for &p in &picks {
+                let r = arena.at(black_box(p * stride + off), len);
+                s += run(k, q, r);
+            }
+            black_box(s);
+            t.elapsed().as_nanos() as f64 / picks.len() as f64
+        });
+        for (&(k, off), samples) in cold_variants.iter().zip(cold_samples) {
+            lines.push(line(arch, "cold", k.name(), dims, off, &samples));
+        }
+    }
+
+    for l in &lines {
+        println!("{l}");
+    }
+    if let Some(path) = out {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("open --out");
+        for l in &lines {
+            writeln!(f, "{l}").expect("write --out");
+        }
+    }
+}
+
+fn line(arch: &str, cache: &str, kernel: &str, dims: usize, offset: usize, samples: &[f64]) -> String {
+    let s = sorted(samples);
+    let (min, med) = (s[0], s[s.len() / 2]);
+    format!(
+        "{{\"arch\":\"{arch}\",\"cache\":\"{cache}\",\"kernel\":\"{kernel}\",\"dims\":{dims},\
+         \"offset\":{offset},\"ns_min\":{min:.2},\"ns_median\":{med:.2},\"rounds\":{}}}",
+        s.len()
+    )
+}

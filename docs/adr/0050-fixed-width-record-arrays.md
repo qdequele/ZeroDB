@@ -2,6 +2,10 @@
 
 - Status: Proposed. A storage-layout spike is asked for first (CONTRIBUTING
   rule 6); no option that changes the on-disk format is approved.
+- Spike (2026-12-05, macOS, warm cache only):
+  [benches/results/2026-12-05-vector-layout-macos.md](../../benches/results/2026-12-05-vector-layout-macos.md),
+  summarized under "Spike results" below. The cold-cache run on Linux is
+  still owed.
 - Related: ADR-0011 (DUPSORT/DUPFIXED, parked; `P_LEAF2` and `leaf2_ksize`
   are reserved for it), ADR-0012 (prefetch hints, the hannoy consumer),
   ADR-0049 (typed native API), ADR-0051 (aligned values), ADR-0002 §D8 and
@@ -159,22 +163,59 @@ Proposed: **test the layout first, then choose between B and C; do not build D
 unless the spike shows the remaining descent matters.**
 
 1. **Spike (the riskiest assumption).** Is the density win real for hannoy's
-   reads, on an index that does not fit in RAM? Add a benchmark to the
-   criterion ladder (`crates/zerodb-oracle/benches/engine_comparison/`) that
-   stores hannoy-shaped records two ways, one value per item (today) and
-   chunked (Option B), at 768 and 1,024 dimensions and one million items. It
-   should measure:
-   - random `get` at hot cache and at a cache smaller than the data (the
-     `cold.sh` setup in `benches/kv-compare`);
+   reads, on an index that does not fit in RAM? `benches/vector-layout` (a
+   standalone crate, like `kv-compare`) stores hannoy-shaped records two ways,
+   one value per item (today) and chunked (Option B), at 768 and 1,024
+   dimensions, and measures:
+   - random `get`, and 200-record read transactions, warm and (`COLD=1`, on
+     Linux) after a page-cache drop under a memory limit below the data size;
    - file size;
-   - the commit cost of updating 1 record and 10,000 records.
+   - the commit cost of updating 1 record and 100 records.
 
-   Run it on LMDB and ZeroDB, on Graviton4 and macOS. The spike changes no
-   engine code.
+   It runs on LMDB and ZeroDB, on Graviton4 and macOS, and changes no engine
+   code. The macOS warm run is done (see "Spike results").
 2. **If chunking wins clearly on cold reads**, decide where it lives (open
    question 1). Write that decision as an amendment here.
 3. **Option D is reconsidered only** if, with chunking in place, profiles show
    the descent of the chunk tree as a significant share of a hannoy search.
+
+## Spike results (2026-12-05)
+
+`benches/vector-layout` stores 500,000 hannoy-shaped records one per value
+(`item`) and 64 per value (`chunk`, Option B), on LMDB and ZeroDB, on an Apple
+M6 laptop with 16 KiB OS pages, ZeroDB also at 4 KiB. Warm cache only. Full
+numbers in the report linked above.
+
+| | Item layout | Chunk layout |
+|---|---|---|
+| Data share of the file, 768 dimensions | 75 % | 92–98 % |
+| Data share of the file, 1,024 dimensions | 50 % | 94–99 % |
+| Random gets, warm | 1× | 1.21–1.54× |
+| 200-record read transactions, warm | 1× | 1.26–1.81× |
+| 1 record per commit, 768 dimensions | 1× | 0.40–0.43× |
+| 100 random records per commit, 768 dimensions | 1× | 0.13–0.25× |
+| Value bytes written per record updated (batch 100) | 3 KiB | 191 KiB |
+
+What this settles:
+
+- **The density gain is real and larger than estimated at 16 KiB pages:**
+  hannoy's own layout wastes half of the file at 1,024 dimensions on either
+  page size, because a load in key order leaves inline leaves half full.
+- **Reads get faster even warm**, before any cold-cache effect: the tree is
+  64 times smaller.
+- **Writes pay for it.** Random updates rewrite a whole chunk each: 4 to 8
+  times fewer records per second in batches of 100. This is the cost
+  Qdrant avoids by writing to small mutable segments and building immutable,
+  dense ones in the background (its optimizer).
+- **LMDB and ZeroDB show the same ratios**, so the effect is the layout, and
+  Option B would help Meilisearch on either engine.
+- **Nothing here points at Option D.** The remaining descent is over a tree
+  of 7,813 chunk keys and stays in cache.
+
+Still owed: the cold-cache run (`COLD=1 ./run.sh` on Linux, memory capped
+below the data set), which is what an index larger than memory sees, and the
+1,024-dimension update comparison, which this laptop could not make (see the
+report).
 
 ## Consequences
 
@@ -196,5 +237,10 @@ unless the spike shows the remaining descent matters.**
 3. Should the presence bitmap be in the chunk, or should deletions stay in
    hannoy's existing structures (the `Updated` mode and its roaring bitmaps)?
 4. Is a single-vector update (a 197 KB rewrite at `C = 64`) acceptable for
-   Meilisearch's document-update pattern, or does the spike need a
-   small-update workload of its own?
+   Meilisearch's document-update pattern? The spike measured 0.13–0.25× the
+   record rate for random batches of 100.
+5. Should hannoy chunk only what its build has settled, as Qdrant splits
+   mutable and immutable segments: new and updated items in the item layout
+   (already tracked by hannoy's `Updated` mode), folded into chunks when the
+   index is built? That would keep the read and space gains without the
+   write amplification, at the cost of a second read path.

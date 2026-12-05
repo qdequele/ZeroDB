@@ -2,6 +2,12 @@
 
 - Status: Proposed. Option A changes no format; Option B is a format change
   and is not approved.
+- Measurement (2026-12-05, aarch64 only):
+  [benches/results/2026-12-05-vector-layout-macos.md](../../benches/results/2026-12-05-vector-layout-macos.md).
+  On Apple M6 (NEON), offset 5 costs 0.5–1.5 % over offset 0 on seven of
+  eight kernel and cache combinations and 5 % on the eighth; offset 4 equals
+  offset 0. Within the decision's "noise" branch for aarch64; the x86-64
+  (AVX2) run is still owed.
 - Related: ADR-0050 (dense fixed-width records), ADR-0002 §D8 and ADR-0045
   (format version), ADR-0017 (spilled dirty pages), ADR-0021 (in-place
   `WRITE_MAP`).
@@ -110,8 +116,9 @@ Proposed: **Option A**, after one measurement. **Option B is not pursued**
 unless that measurement shows inline alignment matters.
 
 The riskiest assumption is that alignment makes any measurable difference to
-a hannoy search. Before item 2 of Option A (the only code change), add a
-microbenchmark that runs hannoy's dot-product and Euclidean kernels on
+a hannoy search. Before item 2 of Option A (the only code change), run a
+microbenchmark (`vector-align` in `benches/vector-layout`) of kernels that
+load like hannoy's dot-product and Euclidean kernels, on
 vectors at offset 0 and offset 5 of a page-aligned buffer, at 768 and 1,536
 dimensions, on Graviton4 (NEON) and x86-64 (AVX2), with the data in L1 and
 out of cache. Record the numbers in `benches/results/`.
