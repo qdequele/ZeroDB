@@ -405,14 +405,14 @@ struct RedbReader<'a> {
 
 impl Reader for RedbReader<'_> {
     fn get(&mut self, key: &[u8]) -> Option<usize> {
-        use redb::ReadableDatabase;
+        use redb::{ReadableDatabase, ReadableTable};
         let r = self.db.begin_read().expect("begin_read");
         let t = r.open_table(REDB_TABLE).expect("open_table");
         t.get(key).expect("get").map(|v| v.value().len())
     }
 
     fn range(&mut self, start: &[u8], n: usize) -> usize {
-        use redb::ReadableDatabase;
+        use redb::{ReadableDatabase, ReadableTable};
         let r = self.db.begin_read().expect("begin_read");
         let t = r.open_table(REDB_TABLE).expect("open_table");
         t.range(start..)
