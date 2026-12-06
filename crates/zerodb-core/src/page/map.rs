@@ -24,13 +24,20 @@
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
+use super::Residency;
+
 /// A `Copy` view of a mapped (or, in tests, heap) region of `len` bytes,
 /// valid for `'a`. It holds a pointer and a length, not a reference, so
 /// holding or copying it asserts nothing about bytes it does not lend.
+///
+/// A region filled on demand (ADR-0052) also carries its [`Residency`]: the
+/// read path makes the units it reads resident before it borrows them
+/// ([`MapPages::ensure_resident`]).
 #[derive(Clone, Copy)]
 pub struct MapPages<'a> {
     ptr: NonNull<u8>,
     len: usize,
+    resident: Option<&'a Residency>,
     _region: PhantomData<&'a [u8]>,
 }
 
@@ -49,6 +56,7 @@ impl<'a> MapPages<'a> {
         MapPages {
             ptr: NonNull::dangling(),
             len: 0,
+            resident: None,
             _region: PhantomData,
         }
     }
@@ -60,6 +68,7 @@ impl<'a> MapPages<'a> {
         MapPages {
             ptr: NonNull::from(bytes).cast(),
             len: bytes.len(),
+            resident: None,
             _region: PhantomData,
         }
     }
@@ -80,7 +89,33 @@ impl<'a> MapPages<'a> {
             // SAFETY: the caller guarantees `ptr` is non-null.
             ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
             len,
+            resident: None,
             _region: PhantomData,
+        }
+    }
+
+    /// The same region, filled on demand: reads through
+    /// [`MapPages::ensure_resident`] fill the units they need first.
+    #[must_use]
+    pub fn with_residency(self, resident: &'a Residency) -> MapPages<'a> {
+        MapPages {
+            resident: Some(resident),
+            ..self
+        }
+    }
+
+    /// Make the units covering `[off, off + len)` resident, for a region
+    /// filled on demand; nothing for any other region. The caller borrows
+    /// those bytes only after this returns `Ok`. `len` is not zero.
+    ///
+    /// # Errors
+    ///
+    /// The fill error of a unit that could not be made resident.
+    #[inline(always)]
+    pub fn ensure_resident(&self, off: usize, len: usize) -> std::io::Result<()> {
+        match self.resident {
+            None => Ok(()),
+            Some(r) => r.ensure(off, len),
         }
     }
 
