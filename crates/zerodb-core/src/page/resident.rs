@@ -41,6 +41,7 @@ pub trait UnitSource: Send + Sync {
 /// The residency of every fetch unit of a region, one bit per unit.
 pub struct Residency {
     unit_shift: u32,
+    region_len: usize,
     bits: Box<[AtomicU64]>,
     source: Box<dyn UnitSource>,
     fill_lock: Mutex<()>,
@@ -62,6 +63,7 @@ impl Residency {
         let units = region_len.div_ceil(unit_bytes);
         Residency {
             unit_shift: unit_bytes.trailing_zeros(),
+            region_len,
             bits: (0..units.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
             source,
             fill_lock: Mutex::new(()),
@@ -72,6 +74,13 @@ impl Residency {
     #[must_use]
     pub fn unit_bytes(&self) -> usize {
         1 << self.unit_shift
+    }
+
+    /// The length in bytes of the region this residency covers.
+    #[must_use]
+    #[inline(always)]
+    pub fn region_len(&self) -> usize {
+        self.region_len
     }
 
     /// Whether unit `unit` is resident.

@@ -33,13 +33,25 @@ use super::Residency;
 /// A region filled on demand (ADR-0052) also carries its [`Residency`]: the
 /// read path makes the units it reads resident before it borrows them
 /// ([`MapPages::ensure_resident`]).
+///
+/// The view stays two words, so it is passed in registers: a region filled
+/// on demand stores the address of its `Residency`, tagged with [`LAZY`], in
+/// place of its length, and the `Residency` holds the length. Any other
+/// region pays one bit test per read.
 #[derive(Clone, Copy)]
 pub struct MapPages<'a> {
     ptr: NonNull<u8>,
-    len: usize,
-    resident: Option<&'a Residency>,
+    /// The length in bytes or, with [`LAZY`] set, the address of a
+    /// `&'a Residency` whose `region_len` is the length.
+    len_or_lazy: usize,
     _region: PhantomData<&'a [u8]>,
 }
+
+/// The tag of [`MapPages::len_or_lazy`] for a region filled on demand. No
+/// region is `2^63` bytes long, and no user-space address has this bit set
+/// on the 64-bit targets ZeroDB supports ([`MapPages::with_residency`]
+/// checks).
+const LAZY: usize = 1 << (usize::BITS - 1);
 
 // SAFETY: `MapPages` lends only shared `&'a [u8]` slices, exactly as the
 // `&'a [u8]` it stands in for, which is `Send + Sync`. Concurrent stores into
@@ -55,8 +67,7 @@ impl<'a> MapPages<'a> {
     pub const fn empty() -> MapPages<'static> {
         MapPages {
             ptr: NonNull::dangling(),
-            len: 0,
-            resident: None,
+            len_or_lazy: 0,
             _region: PhantomData,
         }
     }
@@ -67,8 +78,7 @@ impl<'a> MapPages<'a> {
     pub fn from_slice(bytes: &'a [u8]) -> MapPages<'a> {
         MapPages {
             ptr: NonNull::from(bytes).cast(),
-            len: bytes.len(),
-            resident: None,
+            len_or_lazy: bytes.len(),
             _region: PhantomData,
         }
     }
@@ -88,8 +98,7 @@ impl<'a> MapPages<'a> {
         MapPages {
             // SAFETY: the caller guarantees `ptr` is non-null.
             ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
-            len,
-            resident: None,
+            len_or_lazy: len,
             _region: PhantomData,
         }
     }
@@ -97,11 +106,34 @@ impl<'a> MapPages<'a> {
     /// The same region, filled on demand: reads through
     /// [`MapPages::ensure_resident`] fill the units they need first.
     #[must_use]
+    ///
+    /// # Panics
+    ///
+    /// If `resident` covers another length than the region, or its address
+    /// has the [`LAZY`] bit set.
     pub fn with_residency(self, resident: &'a Residency) -> MapPages<'a> {
+        assert_eq!(
+            resident.region_len(),
+            self.len(),
+            "residency of another region"
+        );
+        let addr = std::ptr::from_ref(resident) as usize;
+        assert_eq!(addr & LAZY, 0, "residency address uses the tag bit");
         MapPages {
-            resident: Some(resident),
+            len_or_lazy: addr | LAZY,
             ..self
         }
+    }
+
+    /// The region's residency, if it is filled on demand.
+    #[inline(always)]
+    fn residency(&self) -> Option<&'a Residency> {
+        if self.len_or_lazy & LAZY == 0 {
+            return None;
+        }
+        // SAFETY: the tag is set only by `with_residency`, from a
+        // `&'a Residency`; `'a` bounds this view, so the residency lives.
+        Some(unsafe { &*((self.len_or_lazy & !LAZY) as *const Residency) })
     }
 
     /// Make the units covering `[off, off + len)` resident, for a region
@@ -113,7 +145,7 @@ impl<'a> MapPages<'a> {
     /// The fill error of a unit that could not be made resident.
     #[inline(always)]
     pub fn ensure_resident(&self, off: usize, len: usize) -> std::io::Result<()> {
-        match self.resident {
+        match self.residency() {
             None => Ok(()),
             Some(r) => r.ensure(off, len),
         }
@@ -123,14 +155,17 @@ impl<'a> MapPages<'a> {
     #[must_use]
     #[inline(always)]
     pub fn len(&self) -> usize {
-        self.len
+        match self.residency() {
+            None => self.len_or_lazy,
+            Some(r) => r.region_len(),
+        }
     }
 
     /// Whether the region is empty.
     #[must_use]
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len() == 0
     }
 
     /// The region's base address, for handing a range of it to the kernel
@@ -146,7 +181,7 @@ impl<'a> MapPages<'a> {
     #[inline(always)]
     pub fn get(&self, off: usize, len: usize) -> Option<&'a [u8]> {
         let end = off.checked_add(len)?;
-        if end > self.len {
+        if end > self.len() {
             return None;
         }
         // SAFETY: `[off, end)` is inside the region, which the constructor
@@ -156,10 +191,14 @@ impl<'a> MapPages<'a> {
     }
 
     /// The first `len` bytes of the region as a region of its own, or `None`
-    /// if the region is shorter.
+    /// if the region is shorter or filled on demand (its prefix would lose
+    /// the residency).
     #[must_use]
     pub fn prefix(&self, len: usize) -> Option<MapPages<'a>> {
-        (len <= self.len).then_some(MapPages { len, ..*self })
+        (self.residency().is_none() && len <= self.len()).then_some(MapPages {
+            len_or_lazy: len,
+            ..*self
+        })
     }
 
     /// Every byte of the region as one slice.
@@ -172,7 +211,7 @@ impl<'a> MapPages<'a> {
     pub fn whole(&self) -> &'a [u8] {
         // SAFETY: the region is valid for reads for `'a` (constructor); the
         // documented callers run where no store happens while it lives.
-        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len()) }
     }
 }
 
@@ -194,5 +233,34 @@ mod tests {
         assert!(m.prefix(257).is_none());
         assert!(MapPages::empty().is_empty());
         assert_eq!(MapPages::empty().get(0, 1), None);
+    }
+
+    /// Two words, so the view is passed in registers on the read path.
+    #[test]
+    fn is_two_words() {
+        assert_eq!(
+            std::mem::size_of::<MapPages<'static>>(),
+            2 * std::mem::size_of::<usize>()
+        );
+    }
+
+    #[test]
+    fn a_lazy_region_keeps_its_length_and_residency() {
+        use crate::page::{Residency, UnitSource};
+        struct Nothing;
+        impl UnitSource for Nothing {
+            fn fill(&self, _unit: u64) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = vec![7u8; 3 * 4096];
+        let r = Residency::new(4096, buf.len(), Box::new(Nothing));
+        let m = MapPages::from_slice(&buf).with_residency(&r);
+        assert_eq!(m.len(), buf.len());
+        assert!(!r.is_resident(1));
+        m.ensure_resident(4096, 10).unwrap();
+        assert!(r.is_resident(1) && !r.is_resident(2));
+        assert_eq!(m.get(4096, 2), Some(&buf[4096..4098]));
+        assert!(m.prefix(16).is_none(), "a prefix would drop the residency");
     }
 }
