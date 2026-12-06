@@ -43,8 +43,14 @@ use std::cmp::Ordering;
 /// Map a structural tree-decode error to the public taxonomy. A corrupt page
 /// reached during a read means the store is not a valid zerodb file
 /// (SPEC 00 row 56); for a builder/write-path-produced tree this never fires.
-pub(crate) fn map_page_err(_e: PageError) -> Error {
-    Error::Mdb(MdbError::Invalid)
+///
+/// A failed fetch of a region filled on demand (ADR-0052) is not corruption:
+/// it is an I/O error of that kind.
+pub(crate) fn map_page_err(e: PageError) -> Error {
+    match e {
+        PageError::FetchFailed { kind, .. } => Error::Io(kind.into()),
+        _ => Error::Mdb(MdbError::Invalid),
+    }
 }
 
 /// Anything the read API can read through: a [`RoTxn`] (mapped bytes of a
