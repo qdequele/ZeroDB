@@ -2067,3 +2067,75 @@ fn rwtxn_stays_small_to_move() {
         size_of::<RwTxn<'static>>()
     );
 }
+
+/// The finger serves any leaf, not only the rightmost one: a sorted pass of
+/// inserts and replaces through the middle of an existing multi-level tree
+/// hits it for most puts (each hit shadow-checked against a fresh descent),
+/// and interleaved random puts, NO_OVERWRITE puts and deletes keep the
+/// contents exact.
+#[test]
+fn finger_serves_sorted_puts_inside_the_tree() {
+    use std::collections::BTreeMap;
+
+    fn key(i: u32) -> Vec<u8> {
+        format!("key{i:06}").into_bytes()
+    }
+    fn val(i: u32, round: u32) -> Vec<u8> {
+        format!("v{i}-{}", "x".repeat(((i + round) % 50) as usize)).into_bytes()
+    }
+
+    let env = mem_env_sequential(PS, 16 << 20);
+    let db = env.main_database();
+    let mut txn = env.write_txn().unwrap();
+    let mut model = BTreeMap::new();
+    let n = miri_scaled(6000, 300);
+
+    // A tree of every third key, loaded out of order.
+    for i in (0..n).step_by(3).rev() {
+        db.put(&mut txn, &key(i), &val(i, 0)).unwrap();
+        model.insert(key(i), val(i, 0));
+    }
+    assert!(
+        txn.main_record().depth >= 2,
+        "load must build a branch level"
+    );
+
+    // A sorted pass over a middle stretch: inserts between the existing keys
+    // and replaces of different sizes, with a random put every 50 keys.
+    let before = txn.finger_hits;
+    let mut sorted_puts = 0u64;
+    let mut state = 0x9E37_79B9u32;
+    for i in n / 4..3 * n / 4 {
+        if i % 3 == 1 {
+            continue;
+        }
+        db.put(&mut txn, &key(i), &val(i, 1)).unwrap();
+        model.insert(key(i), val(i, 1));
+        sorted_puts += 1;
+        if i % 50 == 0 {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let r = state % n;
+            db.put(&mut txn, &key(r), &val(r, 2)).unwrap();
+            model.insert(key(r), val(r, 2));
+            assert!(matches!(
+                db.put_with_flags(&mut txn, PutFlags::NO_OVERWRITE, &key(r), &val(r, 3)),
+                Err(Error::Mdb(MdbError::KeyExist))
+            ));
+        }
+        if i % 97 == 0 {
+            let d = i.saturating_sub(5);
+            db.delete(&mut txn, &key(d)).unwrap();
+            model.remove(&key(d));
+        }
+    }
+    let hits = txn.finger_hits - before;
+    assert!(
+        hits * 2 >= sorted_puts,
+        "the sorted pass took the fast path only {hits} times of {sorted_puts}"
+    );
+
+    let expected: Vec<_> = model.into_iter().collect();
+    assert_eq!(dump(&txn), expected);
+}

@@ -296,9 +296,9 @@ impl<'env> RwTxn<'env> {
         }
         let before = *self.record(tree);
         let res = self.put_apply(tree, &mut path, found, key, val, node_flags);
-        if res.is_ok() && !found {
-            // A fresh insert may have landed at the end of the tree:
-            // establish the finger from this descent (§6.6 F2).
+        if res.is_ok() {
+            // Establish the finger from this descent (§6.6 F2): the next
+            // put of a sorted stream likely lands in the same leaf.
             self.finger_consider(tree, &path, &before);
         }
         work_mut!(self).path_buf = path;

@@ -833,7 +833,7 @@ key's *child pointer* becomes right page's node-0 (empty-key) child. Contrast
 leaf split, where the split key stays in the right leaf (leaves hold data, so no
 key is discarded).
 
-### §6.6 — Rightmost-leaf finger (writer-private fast path; roadmap #6, 2026-09-28)
+### §6.6 — Leaf finger (writer-private fast path; roadmap #6, 2026-09-28; any leaf: ADR-0053, draft)
 
 A pure in-memory write-txn optimization for sequential and APPEND loads
 (milli's sorted bulk pattern): **nothing observable changes** — not the on-disk
@@ -853,41 +853,49 @@ finger table. On valid inputs the committed file is byte-identical with the
 setting on or off.
 
 **What is cached.** Per tree touched by the write txn, at most one *finger*:
-the full root-to-rightmost-leaf descent path (`(pgno, ki)` per level — full so
-a hit can run the ordinary §6.2 insert, §6.4 end-of-page split included,
-against it). Branch `ki`s are the right spine (`num_keys − 1` at every level);
-the leaf `ki` is not trusted (the insertion slot is recomputed from the live
-leaf at use time). The finger is writer-private: readers, nested read children
+the full root-to-leaf descent path of the last put that did not split
+(`(pgno, ki)` per level — full so a hit can run the ordinary §6.1 replace or
+§6.2 insert, §6.4 split included, against it). Branch `ki`s name the child the
+path takes; on the right spine they are `num_keys − 1` at every level. The
+leaf `ki` is not trusted (the slot is recomputed from the live leaf at use
+time). The finger is writer-private: readers, nested read children
 and the commit pipeline never consult it, and it dies with the txn.
 
 **F1 — hit rule.** A put takes the fast path iff ALL of:
 1. the tree has a live finger, and every frame on it is **dirty in this txn**
-   — verified at use time, never assumed from establishment — so the insert
+   — verified at use time, never assumed from establishment — so the put
    needs no COW (`touch_path` would no-op on every frame);
-2. the spine re-verifies against the **current** working record: `path[0] ==
+2. the path re-verifies against the **current** working record: `path[0] ==
    rec.root`, `len == rec.depth`, every branch frame decodes as a branch with
-   `ki == num_keys − 1` and `child(ki)` naming the next frame, and the last
-   frame decodes as a non-empty leaf. A passing walk *is* the tree's current
-   rightmost descent (it re-proves the path through live child pointers), so a
-   hit's correctness rests on this re-verification, not on F3's completeness;
-3. `key` sorts **strictly greater** than the leaf's last key under the tree's
-   comparator (§2.0). This is APPEND's §6.3 validation, and for a plain put it
-   proves the key absent — so `NO_OVERWRITE` cannot fail and the hit is always
-   a fresh insert (never a §6.1 replace).
+   `ki < num_keys` and `child(ki)` naming the next frame, and the last frame
+   decodes as a non-empty leaf. A passing walk re-proves the path through live
+   child pointers, so a hit's correctness rests on this re-verification, not
+   on F3's completeness;
+3. `key` lies in the key range of that leaf under the tree's comparator
+   (§2.0): at every branch level, `sep(ki) <= key` when `ki > 0` and
+   `key < sep(ki + 1)` when `ki + 1 < num_keys`. A key between the leaf's
+   first and last keys is inside that range already (§11), so the separators
+   are not compared for it; a key that sorts strictly after the leaf's last
+   key on the right spine needs no compare either.
 
-On a hit the engine runs the SAME leaf insert as the descent path (§6.2,
-including the BIGDATA/RESERVE arms and the §6.4 end-of-page split — the hit's
-insert is always an end insert, so a full leaf splits exactly as APPEND's
-does), with only the descent and `touch_path` skipped. Anything else — no
-finger, any failed check, `key ≤` last — is a **miss**: the finger is dropped
-and the put proceeds through §6/§6.3 unchanged.
+With `APPEND`, rule 3 is APPEND's §6.3 validation instead: the path must be the
+right spine and `key` must sort strictly greater than the leaf's last key.
 
-**F2 — establishment.** After a put that inserted (not replaced) through the
-normal descent, the finger is set from the op's final (fully-COWed) path iff
-the op provably left it as the right spine: no depth or page count moved (no
-split — a split relocates the rightmost leaf and leaves the path frames
-stale), the inserted slot is the leaf's last, and the spine passes the F1
-walk. A fast-path hit that did not split keeps the finger as is. The GC (Free)
+On a hit the leaf alone is searched, and the put does what the descent would
+have done at the returned slot: a §6.1 replace for a present key, `KeyExist`
+for `NO_OVERWRITE` on a present key (no mutation, the finger kept), or the
+§6.2 insert (BIGDATA/RESERVE arms and the §6.4 split included), with only the
+descent and `touch_path` skipped. Anything else — no finger, any failed check
+— is a **miss**: the finger is dropped and the put proceeds through §6/§6.3
+unchanged.
+
+**F2 — establishment.** After a put through the normal descent that inserted
+or replaced, the finger is set from the op's final (fully-COWed) path iff the
+op provably left that path valid: no depth or page count moved (no split — a
+split relocates the leaf and leaves the path frames stale) and the path passes
+the F1 walk. `APPEND` puts establish the same way; an `APPEND` put only hits a
+finger on the right spine (F1). A fast-path hit that did not split
+keeps the finger as is. The GC (Free)
 tree is deliberately never fingered: it is written almost solely inside
 `freelist_save` (GC-11..13), whose rewrite/delete interleaving would
 invalidate a finger at every step.
@@ -910,8 +918,8 @@ invalidate a finger at every step.
 
 **F4 — debug cross-check.** In every `debug_assertions` build (tests, fuzz,
 stress), every hit first runs the normal §2 descent for the key and asserts it
-lands on the finger's exact frames — same `(pgno, ki)` at every level, key
-absent, same insertion slot — so a finger bug fails loudly instead of
+lands on the finger's exact frames — same `(pgno, ki)` at every level, same
+slot, same presence of the key — so a finger bug fails loudly instead of
 corrupting the tree.
 
 **Crash safety.** None of this state reaches disk: a hit produces exactly the

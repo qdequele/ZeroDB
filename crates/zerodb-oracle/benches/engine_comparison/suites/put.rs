@@ -18,6 +18,9 @@
 //! * `over/{same_size,grow}` — overwriting into a populated tree. Same-size can
 //!   be replaced where it sits; growing may force the page to split. The delta
 //!   is that split.
+//! * `over/sorted_insert` — ascending inserts between the keys of a populated
+//!   tree (the even keys loaded, the odd keys put): the inserts land inside
+//!   the tree, as an update of a sorted index does.
 //! * `cursor/rewrite` — the same-size overwrites of `over/same_size`, reached
 //!   through the write cursor (`range_mut` + `put_current`) instead of by key:
 //!   the only rung where the cursor's position after a put costs anything.
@@ -164,6 +167,28 @@ fn family_over(c: &mut Criterion, cfg: &Cfg) {
         &Seed::named(cfg.page, &keys, &seed_val),
         hits,
         &big_val
+    );
+    g.finish();
+
+    // Sorted inserts between the keys of a populated tree: the even keys are
+    // loaded, and the timed txn puts the odd keys of the first stretch in
+    // ascending order, so every insert lands inside the tree, not at its end.
+    let even: Vec<Vec<u8>> = keys.iter().step_by(2).cloned().collect();
+    let odd: Vec<Vec<u8>> = keys
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .take(N_PROBE)
+        .cloned()
+        .collect();
+    let mut g = group(c, "put/over/sorted_insert", odd.len());
+    pair!(
+        wr_loaded,
+        bulk_put,
+        &mut g,
+        &Seed::named(cfg.page, &even, &seed_val),
+        &odd,
+        &seed_val
     );
     g.finish();
 

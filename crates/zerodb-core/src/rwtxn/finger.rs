@@ -1,25 +1,25 @@
-//! The rightmost-leaf finger (SPEC 03 §6.6): sequential and APPEND puts
-//! reuse the cached right-spine descent instead of searching from the root.
+//! The leaf finger (SPEC 03 §6.6, ADR-0015, ADR-0053): puts of a sorted
+//! stream reuse the cached descent to the leaf of the previous put instead of
+//! searching from the root.
 
 use super::*;
 
-/// One tree's **rightmost-leaf finger** (SPEC 03 §6.6): the full
-/// root-to-rightmost-leaf descent path as of the tree's last end-of-tree
-/// insert. Every branch frame's `ki` is that page's `num_keys - 1` (the right
-/// spine); the leaf frame's `ki` is the slot of the establishing insert and is
-/// **not** trusted at use time (the insertion slot is recomputed from the live
-/// leaf). Valid only while every page on the path is dirty in this txn — so a
-/// hit needs no COW — which [`RwTxn::finger_spine`] re-verifies at use time,
-/// never assumes from establishment.
+/// One tree's **leaf finger** (SPEC 03 §6.6): the full root-to-leaf descent
+/// path of the tree's last put that went through the descent and did not
+/// split. The leaf may be anywhere in the tree. Every branch frame's `ki` names
+/// the child the path takes; the leaf frame's `ki` is **not** trusted at use
+/// time (the slot is recomputed from the live leaf). Valid only while every
+/// page on the path is dirty in this txn — so a hit needs no COW — which
+/// [`RwTxn::finger_spine`] re-verifies at use time, never assumes from
+/// establishment.
 ///
-/// This is PostgreSQL 11 nbtree's rightmost-leaf fastpath (commit `2b272734`)
-/// transplanted to the write txn: sequential and APPEND loads (milli's sorted
-/// bulk pattern) always target the rightmost leaf, so remembering its descent
-/// skips the per-put root-to-leaf search. LMDB has no equivalent technique to
-/// mirror here — `mdb_put` initializes a fresh cursor per call and even
-/// `MDB_APPEND` re-descends via `mdb_cursor_last` — so this is a deliberate
-/// departure from LMDB's technique (the observable put semantics are
-/// unchanged).
+/// On the right spine this is PostgreSQL 11 nbtree's rightmost-leaf fastpath
+/// (commit `2b272734`) transplanted to the write txn. Elsewhere it serves the
+/// puts of a sorted stream into a populated tree, which land in the same leaf
+/// until they pass its last key. LMDB has no equivalent technique to mirror
+/// here — `mdb_put` initializes a fresh cursor per call and even `MDB_APPEND`
+/// re-descends via `mdb_cursor_last` — so this is a deliberate departure from
+/// LMDB's technique (the observable put semantics are unchanged).
 pub(super) struct Finger {
     pub(super) tree: TreeId,
     pub(super) path: Path,
@@ -80,23 +80,27 @@ impl<'env> RwTxn<'env> {
     /// Verify a candidate finger path against the live working tree (SPEC 03
     /// §6.6 F1, structural half): every frame is **dirty in this txn**
     /// (checked now, at use time — a hit must need no COW, and a non-dirty
-    /// frame may be any committed page), the branch frames form the right
-    /// spine (`ki == num_keys - 1`, each child pointer naming the next frame)
-    /// down from the record's **current** root, and the last frame is a
-    /// non-empty leaf. Returns the leaf's `(pgno, num_keys)`.
+    /// frame may be any committed page), each branch frame's `ki` names one
+    /// of its children and that child pointer names the next frame, down from
+    /// the record's **current** root, and the last frame is a non-empty leaf.
+    /// Returns the leaf's `(pgno, num_keys)` and whether the path is the right
+    /// spine (`ki == num_keys - 1` at every branch).
+    ///
+    /// When `key` is given, the walk also checks at every branch level that
+    /// `key` lies in the range of the child the path takes: `sep(ki) <= key`
+    /// when `ki > 0`, and `key < sep(ki + 1)` when `ki + 1 < num_keys`. A path
+    /// that passes is exactly the descent `search_path_into` would build for
+    /// `key` down to the leaf.
     ///
     /// The walk re-proves the path from `rec.root` through live child
-    /// pointers, so a `Some` return *is* the tree's current rightmost descent
-    /// — byte-for-byte what `rightmost_path_into` would build, minus the
-    /// per-level source dispatch. The F3 invalidation hooks keep stale
-    /// fingers from lingering (and from ever aliasing a freed-then-reused
-    /// page), but a hit's correctness rests on this re-verification, not on
-    /// their completeness.
+    /// pointers, so a hit's correctness rests on this re-verification, not on
+    /// the completeness of the F3 invalidation hooks.
     pub(super) fn finger_spine(
         &self,
         rec: &DBRecord,
         path: &[(u64, usize)],
-    ) -> Option<(u64, usize)> {
+        key: Option<(&[u8], crate::cmp::KeyCmp<'_>)>,
+    ) -> Option<(u64, usize, bool)> {
         if rec.root == PGNO_INVALID
             || path.is_empty()
             || path.len() != rec.depth as usize
@@ -104,6 +108,7 @@ impl<'env> RwTxn<'env> {
         {
             return None;
         }
+        let mut right_spine = true;
         for lvl in 0..path.len() - 1 {
             let (pg, ki) = path[lvl];
             let frame = self.dirty.bytes(pg)?;
@@ -111,8 +116,18 @@ impl<'env> RwTxn<'env> {
             // (the `page_stats` convention). A reused frame of another type
             // (leaf, overflow run) fails the type check and misses.
             let br = BranchRef::new_prevalidated(frame, self.psize).ok()?;
-            if ki + 1 != br.num_keys() || br.child_pgno(ki) != path[lvl + 1].0 {
+            let n = br.num_keys();
+            if ki >= n || br.child_pgno(ki) != path[lvl + 1].0 {
                 return None;
+            }
+            right_spine &= ki + 1 == n;
+            if let Some((key, cmp)) = key {
+                if ki > 0 && cmp.compare(key, br.key(ki)) == Ordering::Less {
+                    return None;
+                }
+                if ki + 1 < n && cmp.compare(key, br.key(ki + 1)) != Ordering::Less {
+                    return None;
+                }
             }
         }
         let (lpg, _) = *path.last()?;
@@ -122,70 +137,95 @@ impl<'env> RwTxn<'env> {
         if n == 0 {
             return None;
         }
-        Some((lpg, n))
+        Some((lpg, n, right_spine))
     }
 
     /// The finger fast path's hit test (SPEC 03 §6.6 F1). A hit needs a live
-    /// finger for `tree`, a spine that still verifies
-    /// ([`RwTxn::finger_spine`]), and `key` sorting **strictly greater**
-    /// than the leaf's last key under the tree's comparator — which is
-    /// APPEND's §6.3
-    /// validation and, for a plain put, proof the key is absent (so
-    /// `NO_OVERWRITE` cannot fail either): one condition serves every flag
-    /// combination. On a hit `path` is loaded with the finger's frames, the
-    /// leaf `ki` set to the insertion slot (`num_keys`), and the finger stays
-    /// put — a no-split hit only appends a cell to the fingered leaf. On a
-    /// miss the finger is dropped: the normal path may restructure the tree,
-    /// and its own descent re-establishes the finger (F2).
-    pub(super) fn finger_hit(&mut self, tree: TreeId, key: &[u8], path: &mut Path) -> bool {
-        let Some(i) = self.finger_pos(tree) else {
-            return false;
-        };
+    /// finger for `tree` whose path still verifies ([`RwTxn::finger_spine`]).
+    ///
+    /// - With `APPEND`, the path must be the right spine and `key` must sort
+    ///   **strictly greater** than the leaf's last key (APPEND's §6.3
+    ///   validation): the hit is an end insert.
+    /// - Otherwise `key` must lie in the key range of the fingered leaf, and
+    ///   the leaf alone is searched: the hit is an insert at the slot the
+    ///   search returns, or a replace when the key is present.
+    ///
+    /// On a hit `path` is loaded with the finger's frames, the leaf `ki` set
+    /// to the slot, and `Some(found)` is returned. On a miss the finger is
+    /// dropped: the normal path may restructure the tree, and its own descent
+    /// re-establishes the finger (F2).
+    pub(super) fn finger_hit(
+        &mut self,
+        tree: TreeId,
+        key: &[u8],
+        append: bool,
+        path: &mut Path,
+    ) -> Option<bool> {
+        let i = self.finger_pos(tree)?;
         let hit = (|| {
-            // Cheapest test first: a key that does not sort after the
-            // fingered leaf's last key misses without the spine walk, so a
-            // random put pays one leaf view and one compare. This read proves
-            // nothing on its own (the frame may since belong to another
-            // tree); the spine walk below is what makes a hit correct.
-            let (lpg, _) = *work_mut!(self).fingers[i].path.last()?;
+            let cmp = self.tree_comparator(tree);
+            let rec = *self.record(tree);
+            let finger = &work!(self).fingers[i].path;
+            // The leaf is read first: where `key` falls against its first and
+            // last keys decides how much of the path must be compared. This
+            // read proves nothing on its own (the frame may since belong to
+            // another tree); the spine walk below is what makes a hit correct.
+            let (lpg, _) = *finger.last()?;
             let frame = self.dirty.bytes(lpg)?;
             let leaf = LeafRef::new_prevalidated(frame, self.psize).ok()?;
             let n = leaf.num_keys();
-            if n == 0
-                || self.tree_comparator(tree).compare(key, leaf.key(n - 1)) != Ordering::Greater
-            {
+            if n == 0 {
                 return None;
             }
-            let rec = *self.record(tree);
-            let (spine_lpg, spine_n) = self.finger_spine(&rec, &work!(self).fingers[i].path)?;
-            debug_assert_eq!((spine_lpg, spine_n), (lpg, n));
-            Some(n)
+            let after_last = cmp.compare(key, leaf.key(n - 1)) == Ordering::Greater;
+            if after_last {
+                // An end insert on the right spine needs no separator: the
+                // key sorts after every key of the tree.
+                let (_, _, right_spine) = self.finger_spine(&rec, finger, None)?;
+                if right_spine {
+                    return Some((n, false));
+                }
+                if append {
+                    return None;
+                }
+            } else if append {
+                return None;
+            }
+            // Keys between the leaf's first and last keys are inside the range
+            // of every child on the path (a valid tree stores a leaf's keys
+            // inside its range), so only the structure is walked; a key
+            // before the first or after the last is compared with the
+            // separators.
+            let inside = !after_last && cmp.compare(key, leaf.key(0)) != Ordering::Less;
+            let bound = (!inside).then_some((key, cmp));
+            self.finger_spine(&rec, finger, bound)?;
+            Some(match leaf.lookup_with(key, cmp) {
+                Ok(slot) => (slot, true),
+                Err(slot) => (slot, false),
+            })
         })();
         match hit {
-            Some(n) => {
+            Some((slot, found)) => {
                 path.clear();
                 path.extend_from_slice(&work_mut!(self).fingers[i].path);
-                path.last_mut().expect("finger path is non-empty").1 = n;
-                true
+                path.last_mut().expect("finger path is non-empty").1 = slot;
+                Some(found)
             }
             None => {
                 work_mut!(self).fingers.swap_remove(i);
-                false
+                None
             }
         }
     }
 
-    /// Establish `tree`'s finger from a just-completed insert (SPEC 03 §6.6
-    /// F2). `path` is the op's final descent — fully touched, so every frame
-    /// is dirty — and `before` the tree's record from before the mutation.
-    /// The finger is set only when the op provably left `path` as the right
-    /// spine: no depth or page count moved (no split — a split relocates the
-    /// rightmost leaf and leaves `path`'s frames stale), the inserted slot is
-    /// the leaf's last (an end-of-tree insert), and the spine re-verifies
-    /// frame by frame. Anything unprovable establishes nothing: the next
-    /// qualifying put pays its one descent and tries again. Check order is
-    /// cheapest-first so a random put pays two record compares and one leaf
-    /// slot check, not the spine walk.
+    /// Establish `tree`'s finger from a just-completed put (SPEC 03 §6.6
+    /// F2), an insert or a replace. `path` is the op's final descent — fully
+    /// touched, so every frame is dirty — and `before` the tree's record from
+    /// before the mutation. The finger is set only when the op provably left
+    /// `path` valid: no depth or page count moved (no split — a split moves
+    /// cells between leaves and leaves `path`'s frames stale), and the path
+    /// re-verifies frame by frame. Anything unprovable establishes nothing:
+    /// the next put pays its one descent and tries again.
     pub(super) fn finger_consider(
         &mut self,
         tree: TreeId,
@@ -203,12 +243,8 @@ impl<'env> RwTxn<'env> {
         {
             return;
         }
-        let Some((_, n)) = self.finger_spine(&rec, path) else {
+        if self.finger_spine(&rec, path, None).is_none() {
             return;
-        };
-        let (_, ki) = *path.last().expect("finger_spine rejected an empty path");
-        if ki + 1 != n {
-            return; // not an end-of-tree insert
         }
         debug_assert!(
             self.finger_pos(tree).is_none(),
@@ -223,14 +259,22 @@ impl<'env> RwTxn<'env> {
     /// Mandated fast-path cross-check (SPEC 03 §6.6 F4), on **every** hit in
     /// every debug build (tests, fuzz, stress): the normal descent for `key`
     /// must land exactly on the finger's frames — same `(pgno, ki)` at every
-    /// level, key absent, insertion slot the one the fast path is about to
-    /// use. A finger bug fails loudly here instead of corrupting the tree.
+    /// level, and the same presence of the key as the fast path found. A finger bug fails loudly here instead of corrupting the tree.
     #[cfg(debug_assertions)]
-    pub(super) fn finger_shadow_check(&self, tree: TreeId, key: &[u8], path: &[(u64, usize)]) {
+    pub(super) fn finger_shadow_check(
+        &self,
+        tree: TreeId,
+        key: &[u8],
+        path: &[(u64, usize)],
+        hit_found: bool,
+    ) {
         let (fresh, found) = self
             .search_path(tree, key)
             .expect("finger shadow re-descent failed");
-        assert!(!found, "finger fast path hit an existing key");
+        assert_eq!(
+            found, hit_found,
+            "finger fast path disagrees on the key's presence"
+        );
         assert_eq!(
             fresh.as_slice(),
             path,
@@ -238,7 +282,7 @@ impl<'env> RwTxn<'env> {
         );
     }
 
-    /// Whether `tree` keeps a rightmost-leaf finger in this txn (ADR-0015).
+    /// Whether `tree` keeps a leaf finger in this txn (ADR-0015).
     /// The GC tree never does (see [`RwTxn::finger_consider`]).
     #[inline]
     pub(super) fn seq_writes_on(&self, tree: TreeId) -> bool {
@@ -265,38 +309,41 @@ impl<'env> RwTxn<'env> {
         node_flags: u16,
     ) -> Option<Result<ReserveLoc>> {
         let mut path = std::mem::take(&mut work_mut!(self).path_buf);
-        if !self.finger_hit(tree, key, &mut path) {
+        let append = flags.contains(PutFlags::APPEND);
+        let Some(found) = self.finger_hit(tree, key, append, &mut path) else {
             work_mut!(self).path_buf = path;
             return None;
-        }
+        };
         #[cfg(debug_assertions)]
-        self.finger_shadow_check(tree, key, &path);
+        self.finger_shadow_check(tree, key, &path, found);
+        if found && flags.contains(PutFlags::NO_OVERWRITE) {
+            // §S2: no mutation, nothing dirtied; the finger stays valid.
+            work_mut!(self).path_buf = path;
+            return Some(Err(Error::Mdb(MdbError::KeyExist)));
+        }
         let before = *self.record(tree);
         let ki = path.last().expect("finger path is non-empty").1;
-        // The SAME leaf-insert code as the descent paths — entries and
-        // overflow_pages bookkeeping, F_BIGDATA runs, RESERVE, and the §6.4
-        // end-of-page split all included; only the descent and `touch_path`
-        // (every frame is already dirty) are skipped.
-        let res = self.insert_into_leaf(
-            tree,
-            &mut path,
-            ki,
-            key,
-            val,
-            flags.contains(PutFlags::APPEND),
-            node_flags,
-        );
+        // The SAME leaf code as the descent paths — entries and
+        // overflow_pages bookkeeping, F_BIGDATA runs, RESERVE, the §6.1
+        // replace and the §6.4 splits all included; only the descent is
+        // skipped, and `touch_path` finds every frame already dirty.
+        let res = if found {
+            // `touch_path` finds every frame already dirty and returns at once.
+            self.put_apply(tree, &mut path, true, key, val, node_flags)
+        } else {
+            self.insert_into_leaf(tree, &mut path, ki, key, val, append, node_flags)
+                .inspect(|_| sat_add(&mut self.record_mut(tree).entries, 1))
+        };
         match &res {
             Ok(_) => {
-                sat_add(&mut self.record_mut(tree).entries, 1);
                 let after = *self.record(tree);
                 if after.depth != before.depth
                     || after.leaf_pages != before.leaf_pages
                     || after.branch_pages != before.branch_pages
                 {
-                    // The insert split: the fingered leaf is no longer the
-                    // rightmost one. Drop the finger; the next end insert
-                    // re-descends and re-establishes it (§6.6 F3).
+                    // The put split: the fingered leaf lost cells to a new
+                    // page. Drop the finger; the next put re-descends and
+                    // re-establishes it (§6.6 F3).
                     self.finger_invalidate(tree);
                 }
                 #[cfg(debug_assertions)]
