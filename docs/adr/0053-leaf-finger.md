@@ -46,7 +46,7 @@ does for such trees and changes nothing for trees with the setting off.
 
 1. **What is cached.** Per tree, at most one finger: the full root-to-leaf path
    `(pgno, ki)` of the last put that went through the descent and did not
-   split, insert or replace, at any position. Branch `ki`s name the child the
+   split, whether it inserted or replaced, at any position. Branch `ki`s name the child the
    path takes; the leaf `ki` is not trusted.
 2. **Hit rule.** A put takes the fast path iff:
    1. every frame on the path is dirty in this txn (checked at use time);
@@ -69,7 +69,7 @@ does for such trees and changes nothing for trees with the setting off.
    §6.1 replace, or `KeyExist` for `NO_OVERWRITE` on a present key (no
    mutation, the finger kept).
 4. **Establishment** after every put through the descent that did not split,
-   insert or replace. **Invalidation** as in §6.6 F3: any miss, any put that
+   whether it inserted or replaced. **Invalidation** as in §6.6 F3: any miss, any put that
    split, every delete on the tree, and any freed page the finger names.
 5. **Debug cross-check** (§6.6 F4) on every hit: a fresh descent must give the
    same path, the same slot and the same presence of the key.

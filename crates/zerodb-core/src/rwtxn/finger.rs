@@ -259,8 +259,7 @@ impl<'env> RwTxn<'env> {
     /// Mandated fast-path cross-check (SPEC 03 §6.6 F4), on **every** hit in
     /// every debug build (tests, fuzz, stress): the normal descent for `key`
     /// must land exactly on the finger's frames — same `(pgno, ki)` at every
-    /// level, key absent, insertion slot the one the fast path is about to
-    /// use. A finger bug fails loudly here instead of corrupting the tree.
+    /// level, and the same presence of the key as the fast path found. A finger bug fails loudly here instead of corrupting the tree.
     #[cfg(debug_assertions)]
     pub(super) fn finger_shadow_check(
         &self,
@@ -283,7 +282,7 @@ impl<'env> RwTxn<'env> {
         );
     }
 
-    /// Whether `tree` keeps a rightmost-leaf finger in this txn (ADR-0015).
+    /// Whether `tree` keeps a leaf finger in this txn (ADR-0015).
     /// The GC tree never does (see [`RwTxn::finger_consider`]).
     #[inline]
     pub(super) fn seq_writes_on(&self, tree: TreeId) -> bool {
