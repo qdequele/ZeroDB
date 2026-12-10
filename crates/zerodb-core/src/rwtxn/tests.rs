@@ -1523,8 +1523,8 @@ fn finger_backs_off_when_puts_are_in_no_order() {
         txn.finger_sets
     );
 
-    // A sorted stream after them: the back-off ends after at most
-    // FINGER_MAX_BACKOFF descents, then the stream hits.
+    // A sorted stream after them: at most FINGER_MAX_BACKOFF establishment
+    // attempts are skipped, then the stream hits.
     let sorted = n + 2 * super::finger::FINGER_MAX_BACKOFF;
     let before = txn.finger_hits;
     for i in n..n + sorted {

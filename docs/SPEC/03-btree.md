@@ -902,8 +902,10 @@ leaving its leaf, and the next descent re-establishes at once. A miss before
 any hit means the puts arrive in no order: the next `b` establishments are
 skipped, where `b` is 1 after the first such miss and doubles on each further
 one, up to 64; any hit resets it to 0. Puts in no order then pay one failed hit
-test and one establishment per 64 puts instead of one each, and a sorted
-stream that follows waits at most 64 descents. Invalidation (F3) does not
+test and one establishment per 64 puts instead of one each. A sorted stream
+that follows has at most 64 establishment attempts skipped; puts that attempt
+none (a `NO_OVERWRITE` put on a present key, a put that splits) do not count
+down, so its first hit can come later. Invalidation (F3) does not
 touch the back-off: a structural change says nothing about the order of the
 puts. The back-off changes when a finger exists, never what a hit does. The GC (Free)
 tree is deliberately never fingered: it is written almost solely inside

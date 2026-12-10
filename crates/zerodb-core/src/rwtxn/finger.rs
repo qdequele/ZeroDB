@@ -39,8 +39,9 @@ pub(super) struct Finger {
 }
 
 /// The longest back-off (SPEC 03 §6.6 F2): when puts arrive in no order, the
-/// finger is tried again once every this many puts, so its cost stays small,
-/// and a sorted stream that starts later waits at most this many descents.
+/// finger is tried again once every this many establishment attempts, so its
+/// cost stays small, and a sorted stream that starts later has at most this
+/// many attempts skipped before the finger is set again.
 pub(super) const FINGER_MAX_BACKOFF: u32 = 64;
 
 impl<'env> RwTxn<'env> {
