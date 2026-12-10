@@ -833,7 +833,7 @@ key's *child pointer* becomes right page's node-0 (empty-key) child. Contrast
 leaf split, where the split key stays in the right leaf (leaves hold data, so no
 key is discarded).
 
-### §6.6 — Leaf finger (writer-private fast path; roadmap #6, 2026-09-28; any leaf: ADR-0053, draft)
+### §6.6 — Leaf finger (writer-private fast path; roadmap #6, 2026-09-28; any leaf: ADR-0053, 2026-12-10)
 
 A pure in-memory write-txn optimization for sequential and APPEND loads
 (milli's sorted bulk pattern): **nothing observable changes** — not the on-disk
@@ -895,12 +895,26 @@ op provably left that path valid: no depth or page count moved (no split — a
 split relocates the leaf and leaves the path frames stale) and the path passes
 the F1 walk. `APPEND` puts establish the same way; an `APPEND` put only hits a
 finger on the right spine (F1). A fast-path hit that did not split
-keeps the finger as is. The GC (Free)
+keeps the finger as is.
+
+*Back-off.* A miss after the finger served at least one hit is a sorted stream
+leaving its leaf, and the next descent re-establishes at once. A miss before
+any hit means the puts arrive in no order: the next `b` establishments are
+skipped, where `b` is 1 after the first such miss and doubles on each further
+one, up to 64; any hit resets it to 0. Puts in no order then pay one failed hit
+test and one establishment per 64 puts instead of one each. A sorted stream
+that follows has at most 64 establishment attempts skipped; puts that attempt
+none (a `NO_OVERWRITE` put on a present key, a put that splits) do not count
+down, so its first hit can come later. Invalidation (F3) does not
+touch the back-off: a structural change says nothing about the order of the
+puts. The back-off changes when a finger exists, never what a hit does. The GC (Free)
 tree is deliberately never fingered: it is written almost solely inside
 `freelist_save` (GC-11..13), whose rewrite/delete interleaving would
 invalidate a finger at every step.
 
-**F3 — invalidation.** The finger is dropped by:
+**F3 — invalidation.** The finger is dropped (the tree's entry stays, with
+its back-off state and buffer, but no put may test it until F2 re-establishes
+it) by:
 - any fast-path **miss** (the slow put may restructure the tree; its descent
   re-establishes per F2) and any fast-path insert that **split**;
 - every **delete entry** on its tree: point delete (`delete_at_path`, which

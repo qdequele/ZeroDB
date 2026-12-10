@@ -22,11 +22,30 @@ use super::*;
 /// LMDB's technique (the observable put semantics are unchanged).
 pub(super) struct Finger {
     pub(super) tree: TreeId,
+    /// The cached descent; meaningful only while `live`. Kept when the finger
+    /// dies so that re-establishing it reuses the allocation.
     pub(super) path: Path,
+    /// Whether `path` is a finger the next put may test. A dead entry only
+    /// carries the back-off state and the buffer.
+    pub(super) live: bool,
+    /// Whether the finger served a hit since it was last established.
+    pub(super) hit: bool,
+    /// Establishments to skip after a miss that came before any hit: 0 after
+    /// a hit, then 1, 2, 4 … up to [`FINGER_MAX_BACKOFF`] on each further
+    /// such miss.
+    pub(super) backoff: u32,
+    /// Establishments still to skip before the next attempt.
+    pub(super) skip: u32,
 }
 
+/// The longest back-off (SPEC 03 §6.6 F2): when puts arrive in no order, the
+/// finger is tried again once every this many establishment attempts, so its
+/// cost stays small, and a sorted stream that starts later has at most this
+/// many attempts skipped before the finger is set again.
+pub(super) const FINGER_MAX_BACKOFF: u32 = 64;
+
 impl<'env> RwTxn<'env> {
-    /// Index of `tree`'s finger in the table, if one is live.
+    /// Index of `tree`'s entry in the table, live or not.
     pub(super) fn finger_pos(&self, tree: TreeId) -> Option<usize> {
         work!(self).fingers.iter().position(|f| f.tree == tree)
     }
@@ -45,9 +64,15 @@ impl<'env> RwTxn<'env> {
         }
     }
 
+    /// A structural change is no sign that the puts lost their order, so the
+    /// entry and its back-off state stay; only the finger dies.
     #[inline(never)]
     pub(super) fn finger_invalidate_slow(&mut self, tree: TreeId) {
-        work_mut!(self).fingers.retain(|f| f.tree != tree);
+        for f in &mut work_mut!(self).fingers {
+            if f.tree == tree {
+                f.live = false;
+            }
+        }
     }
 
     /// Ownership-change hook (SPEC 03 §6.6 F3, the load-bearing one): a page
@@ -70,11 +95,11 @@ impl<'env> RwTxn<'env> {
 
     #[inline(never)]
     pub(super) fn finger_forget_slow(&mut self, head: u64, n: u64) {
-        work_mut!(self).fingers.retain(|f| {
-            f.path
-                .iter()
-                .all(|&(pg, _)| !(head..head + n).contains(&pg))
-        });
+        for f in &mut work_mut!(self).fingers {
+            if f.live && f.path.iter().any(|&(pg, _)| (head..head + n).contains(&pg)) {
+                f.live = false;
+            }
+        }
     }
 
     /// Verify a candidate finger path against the live working tree (SPEC 03
@@ -151,9 +176,10 @@ impl<'env> RwTxn<'env> {
     ///   search returns, or a replace when the key is present.
     ///
     /// On a hit `path` is loaded with the finger's frames, the leaf `ki` set
-    /// to the slot, and `Some(found)` is returned. On a miss the finger is
-    /// dropped: the normal path may restructure the tree, and its own descent
-    /// re-establishes the finger (F2).
+    /// to the slot, and `Some(found)` is returned. On a miss the finger dies:
+    /// the normal path may restructure the tree, and its own descent
+    /// re-establishes the finger (F2), at once when the finger had served a
+    /// hit, after the back-off otherwise.
     pub(super) fn finger_hit(
         &mut self,
         tree: TreeId,
@@ -162,6 +188,9 @@ impl<'env> RwTxn<'env> {
         path: &mut Path,
     ) -> Option<bool> {
         let i = self.finger_pos(tree)?;
+        if !work!(self).fingers[i].live {
+            return None;
+        }
         let hit = (|| {
             let cmp = self.tree_comparator(tree);
             let rec = *self.record(tree);
@@ -206,13 +235,25 @@ impl<'env> RwTxn<'env> {
         })();
         match hit {
             Some((slot, found)) => {
+                let f = &mut work_mut!(self).fingers[i];
+                f.hit = true;
+                f.backoff = 0;
                 path.clear();
                 path.extend_from_slice(&work_mut!(self).fingers[i].path);
                 path.last_mut().expect("finger path is non-empty").1 = slot;
                 Some(found)
             }
             None => {
-                work_mut!(self).fingers.swap_remove(i);
+                let f = &mut work_mut!(self).fingers[i];
+                f.live = false;
+                // A miss after hits is a sorted stream leaving its leaf;
+                // a miss before any hit means the puts are not in order.
+                f.backoff = if f.hit {
+                    0
+                } else {
+                    (f.backoff * 2).clamp(1, FINGER_MAX_BACKOFF)
+                };
+                f.skip = f.backoff;
                 None
             }
         }
@@ -225,7 +266,8 @@ impl<'env> RwTxn<'env> {
     /// `path` valid: no depth or page count moved (no split — a split moves
     /// cells between leaves and leaves `path`'s frames stale), and the path
     /// re-verifies frame by frame. Anything unprovable establishes nothing:
-    /// the next put pays its one descent and tries again.
+    /// the next put pays its one descent and tries again. While the tree's
+    /// back-off runs, the attempt is skipped (F2).
     pub(super) fn finger_consider(
         &mut self,
         tree: TreeId,
@@ -236,6 +278,18 @@ impl<'env> RwTxn<'env> {
         // one (`seq_writes_on`): `freelist_save`'s rewrites would invalidate
         // a finger at every step.
         debug_assert_ne!(tree, TreeId::Free, "the GC tree is never fingered");
+        let pos = self.finger_pos(tree);
+        if let Some(i) = pos {
+            let f = &mut work_mut!(self).fingers[i];
+            debug_assert!(
+                !f.live,
+                "establishing over a live finger (op entry must have dropped it)"
+            );
+            if f.skip > 0 {
+                f.skip -= 1;
+                return;
+            }
+        }
         let rec = *self.record(tree);
         if rec.depth != before.depth
             || rec.leaf_pages != before.leaf_pages
@@ -246,14 +300,27 @@ impl<'env> RwTxn<'env> {
         if self.finger_spine(&rec, path, None).is_none() {
             return;
         }
-        debug_assert!(
-            self.finger_pos(tree).is_none(),
-            "establishing over a live finger (op entry must have dropped it)"
-        );
-        work_mut!(self).fingers.push(Finger {
-            tree,
-            path: path.to_vec(),
-        });
+        #[cfg(debug_assertions)]
+        {
+            self.finger_sets += 1;
+        }
+        match pos {
+            Some(i) => {
+                let f = &mut work_mut!(self).fingers[i];
+                f.path.clear();
+                f.path.extend_from_slice(path);
+                f.live = true;
+                f.hit = false;
+            }
+            None => work_mut!(self).fingers.push(Finger {
+                tree,
+                path: path.to_vec(),
+                live: true,
+                hit: false,
+                backoff: 0,
+                skip: 0,
+            }),
+        }
     }
 
     /// Mandated fast-path cross-check (SPEC 03 §6.6 F4), on **every** hit in

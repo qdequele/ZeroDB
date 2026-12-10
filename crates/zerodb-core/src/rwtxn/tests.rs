@@ -1503,6 +1503,43 @@ fn finger_fires_on_append_and_seq_loads() {
     assert_eq!(dump_db(&named, &txn), expected);
 }
 
+/// SPEC 03 §6.6 F2 back-off: puts in no order do not re-establish the
+/// finger after every miss, and a sorted stream that follows them in the
+/// same txn gets the fast path back. Contents stay exact.
+#[test]
+fn finger_backs_off_when_puts_are_in_no_order() {
+    let env = mem_env_sequential(PS, 8 << 20);
+    let mut txn = env.write_txn().unwrap();
+    let db = env.create_database(&mut txn, Some(b"rand")).unwrap();
+    let n = miri_scaled(600, 60);
+    // `i * 7919 mod n` visits every index of 0..n once, in no order.
+    for i in 0..n {
+        let (k, v) = wide_kv(i * 7919 % n);
+        db.put(&mut txn, &k, &v).unwrap();
+    }
+    assert!(
+        txn.finger_sets <= u64::from(n) / 8 + 8,
+        "{} establishments for {n} puts in no order",
+        txn.finger_sets
+    );
+
+    // A sorted stream after them: at most FINGER_MAX_BACKOFF establishment
+    // attempts are skipped, then the stream hits.
+    let sorted = n + 2 * super::finger::FINGER_MAX_BACKOFF;
+    let before = txn.finger_hits;
+    for i in n..n + sorted {
+        let (k, v) = wide_kv(i);
+        db.put(&mut txn, &k, &v).unwrap();
+    }
+    assert!(
+        txn.finger_hits - before >= u64::from(n) / 2,
+        "the sorted stream took the fast path only {} times of {sorted}",
+        txn.finger_hits - before
+    );
+    let expected: Vec<_> = (0..n + sorted).map(wide_kv).collect();
+    assert_eq!(dump_db(&db, &txn), expected);
+}
+
 /// ADR-0015: the finger runs only where the sequential-writes setting is
 /// on. Off by default (an APPEND load never hits); a per-database
 /// override wins over the env default in both directions; `None` goes
