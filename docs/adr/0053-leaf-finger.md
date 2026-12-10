@@ -1,6 +1,6 @@
 # ADR-0053: The sequential-writes finger serves any leaf, not only the rightmost one
 
-- Status: Accepted (2026-12-10); kept only if the measurement on a quiet machine passes
+- Status: Accepted (2026-12-10), implemented (#202); kept only if the put ladder on a quiet machine, still to be recorded below, shows no regression
 - Milestone: Phase 3 (performance)
 - Date: 2026-12-09
 - Extends: ADR-0015 (sequential-writes option), SPEC 03 §6.6
@@ -120,7 +120,7 @@ it marks flat or faster are usable.
   (±0.062), but with LMDB drift, so it is not counted.
 - `put/val/v256` moved by 1.22 within its noise band; it does not touch the
   new path (an append into an empty tree), but it needs a rerun on a quiet
-  machine before this ADR is accepted.
+  machine to keep the finger.
 - End to end, through a local `[patch]` in LIRA (TREC-COVID, 171,331
   documents, the update half: the even lines added to an index of the odd
   lines), the time the indexing threads wait on the writer fell from
@@ -128,6 +128,6 @@ it marks flat or faster are usable.
   three alternated runs. The import into an empty index did not change. Peak
   memory footprint rose by about 30 MB (2,794–2,800 MB to 2,825–2,831 MB);
   the cause is not known.
-- Still to do before acceptance: the full write ladder on a quiet machine
-  (ideally the Graviton server), with enough rounds for LMDB to stay inside
-  its 3% band.
+- The condition of the acceptance, still to be recorded: the full write
+  ladder on a quiet machine (ideally the Graviton server), with enough rounds
+  for LMDB to stay inside its 3% band.
