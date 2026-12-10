@@ -1,6 +1,6 @@
 # ADR-0053: The sequential-writes finger serves any leaf, not only the rightmost one
 
-- Status: Draft, awaiting approval (prototype on branch `qdequele/writer-speedup-f87c0c`)
+- Status: Accepted (2026-12-10); kept only if the measurement on a quiet machine passes
 - Milestone: Phase 3 (performance)
 - Date: 2026-12-09
 - Extends: ADR-0015 (sequential-writes option), SPEC 03 §6.6
@@ -38,7 +38,7 @@ of them.
   leaf.
 - **D — B behind a separate option** next to `sequential_writes`.
 
-## Decision (proposed)
+## Decision
 
 **Option B, under the existing `sequential_writes` setting.** The setting
 already means "this tree is written in key order"; B extends what the finger

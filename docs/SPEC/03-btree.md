@@ -833,7 +833,7 @@ key's *child pointer* becomes right page's node-0 (empty-key) child. Contrast
 leaf split, where the split key stays in the right leaf (leaves hold data, so no
 key is discarded).
 
-### §6.6 — Leaf finger (writer-private fast path; roadmap #6, 2026-09-28; any leaf: ADR-0053, draft)
+### §6.6 — Leaf finger (writer-private fast path; roadmap #6, 2026-09-28; any leaf: ADR-0053, 2026-12-10)
 
 A pure in-memory write-txn optimization for sequential and APPEND loads
 (milli's sorted bulk pattern): **nothing observable changes** — not the on-disk
