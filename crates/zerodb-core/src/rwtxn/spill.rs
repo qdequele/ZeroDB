@@ -150,7 +150,7 @@ impl<'env> RwTxn<'env> {
         let want = SPILL_NEED.max(self.dirty_limit / 8);
         let mut keep: Vec<u64> = vec![self.main_db.root, self.free_db.root];
         keep.extend(work!(self).open.values().map(|t| t.rec.root));
-        for f in &work_mut!(self).fingers {
+        for f in work_mut!(self).fingers.iter().filter(|f| f.live) {
             keep.extend(f.path.iter().map(|&(p, _)| p));
         }
         let mut cands: Vec<(u64, u64)> = self

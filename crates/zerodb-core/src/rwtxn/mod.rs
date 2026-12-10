@@ -192,8 +192,8 @@ pub(crate) struct WriterCarry {
     /// once, which under `WRITE_MAP` would take a second live `&mut` into
     /// the map.
     cell_scratch: Vec<u8>,
-    /// Rightmost-leaf fingers, at most one per tree (SPEC 03 §6.6): the
-    /// cached right-spine descent a sequential/APPEND put reuses. Writer
+    /// Leaf fingers, at most one entry per tree (SPEC 03 §6.6): the cached
+    /// descent a sequential/APPEND put reuses, with its back-off state. Writer
     /// private. Dropped by every structural or ownership change of its pages
     /// (see [`RwTxn::finger_forget`]) and emptied at every txn end. A small
     /// `Vec` scanned linearly: a txn touches a handful of trees.
@@ -419,6 +419,10 @@ pub struct RwTxn<'env> {
     /// fires (like `RwCursor::repaired_keeps`). Debug builds only.
     #[cfg(debug_assertions)]
     finger_hits: u64,
+    /// Finger establishments this txn, the test signal of the back-off.
+    /// Debug builds only.
+    #[cfg(debug_assertions)]
+    finger_sets: u64,
     /// LMDB `MDB_TXN_ERROR` parity: a mid-mutation failure (e.g. `MapFull`
     /// inside a split cascade) leaves the working tree partial, so every later
     /// mutation and `commit` returns `BadTxn`; only abort is valid.
@@ -552,6 +556,8 @@ impl Env {
             read_high: base.last_pg,
             #[cfg(debug_assertions)]
             finger_hits: 0,
+            #[cfg(debug_assertions)]
+            finger_sets: 0,
             psize: inner.page_size(),
             dirty,
             // ADR-0018: the writer probes the env cache (the previous
