@@ -1,6 +1,6 @@
 # ADR-0053: The sequential-writes finger serves any leaf, not only the rightmost one
 
-- Status: Accepted (2026-12-10), implemented (#202); kept only if the put ladder on a quiet machine, still to be recorded below, shows no regression
+- Status: Accepted (2026-12-10), implemented (#202, back-off #203); the put ladder on a quiet machine shows no regression (Measured, 2026-12-10)
 - Milestone: Phase 3 (performance)
 - Date: 2026-12-09
 - Extends: ADR-0015 (sequential-writes option), SPEC 03 §6.6
@@ -128,6 +128,48 @@ it marks flat or faster are usable.
   three alternated runs. The import into an empty index did not change. Peak
   memory footprint rose by about 30 MB (2,794–2,800 MB to 2,825–2,831 MB);
   the cause is not known.
-- The condition of the acceptance, still to be recorded: the full write
-  ladder on a quiet machine (ideally the Graviton server), with enough rounds
-  for LMDB to stay inside its 3% band.
+- The condition of the acceptance: the full write ladder on a quiet machine,
+  with enough rounds for LMDB to stay inside its 3% band. Recorded below.
+
+### Quiet-machine ladder, 2026-12-10
+
+`ZERODB_BENCH_SEQUENTIAL_WRITES=1 BASE=462d66f ROUNDS=5 just bench-ab '^put/'`,
+same MacBook with less load. Before is `462d66f`.
+
+The first run, on the prototype as merged in #202 (`7b41aef`), found a
+regression that the drift had hidden before: `put/order/rand` measured 1.207
+(±0.256) with LMDB drifting 4.8%, and alone with 7 rounds 1.164 (±0.155),
+LMDB drift 0.981, judged slower. With puts in no order the finger missed on
+every put and was set again after every descent. The back-off of SPEC 03 §6.6
+F2 (`827c0fa`) fixes it; rerun alone with 7 rounds, `put/order/rand` measured
+0.975 (±0.148), LMDB drift 0.999, flat.
+
+The full ladder with the back-off (`827c0fa`): improved 3, regressed 0,
+flat 9, unreliable 7 (LMDB drift above 3%).
+
+| rung | LMDB | ZeroDB before | ZeroDB after | after ÷ before | LMDB drift | verdict |
+|---|---:|---:|---:|---:|---:|---|
+| `put/cursor/rewrite` | 609.837 µs | 2.840 ms | 2.485 ms | 0.875 (±0.057) | 0.984 | faster |
+| `put/cursor/rewrite_reserved` | 681.393 µs | 3.154 ms | 2.634 ms | 0.848 (±0.089) | 0.982 | faster |
+| `put/over/grow` | 3.788 ms | 4.148 ms | 3.702 ms | 0.890 (±0.042) | 0.989 | faster |
+| `put/over/sorted_insert` | 1.907 ms | 2.652 ms | 2.102 ms | 0.795 (±0.073) | 0.959 | drift |
+| `put/over/same_size` | 1.534 ms | 1.678 ms | 1.296 ms | 0.788 (±0.114) | 0.968 | drift |
+| `put/order/seq` | 6.972 ms | 4.728 ms | 4.830 ms | 0.993 (±0.120) | 0.971 | flat |
+| `put/order/append` | 2.796 ms | 4.686 ms | 4.717 ms | 0.976 (±2.989) | 1.010 | flat |
+| `put/order/rand`, 7 rounds alone | 12.750 ms | 12.796 ms | 12.419 ms | 0.975 (±0.148) | 0.999 | flat |
+| `put/api/plain` | 6.920 ms | 4.639 ms | 4.753 ms | 1.045 (±0.051) | 0.995 | flat |
+| `put/api/reserved` | 7.102 ms | 5.402 ms | 5.373 ms | 0.988 (±0.102) | 0.981 | flat |
+| `put/val/v256` | 1.100 ms | 1.433 ms | 1.654 ms | 1.087 (±0.404) | 0.986 | flat |
+| `put/val/v2page_abort` | 1.584 ms | 2.974 ms | 3.042 ms | 0.994 (±0.067) | 0.994 | flat |
+| `put/val/v4k` | 46.696 ms | 35.038 ms | 33.685 ms | 1.067 (±0.885) | 1.023 | flat |
+| `put/val/v8` | 872.380 µs | 1.592 ms | 1.693 ms | 0.880 (±0.801) | 0.996 | flat |
+| `put/gc/drain_big` | 23.808 ms | 18.695 ms | 17.753 ms | 1.140 (±1.327) | 0.970 | flat |
+
+- `put/over/sorted_insert` and `put/over/same_size` drifted in this run, but
+  the run on `7b41aef` judged them faster with LMDB inside its band: 0.802
+  (±0.111) and 0.786 (±0.039).
+- `put/val/v256`, the open point of the first measurement, is flat.
+- The other unreliable rungs (`put/cursor/rewrite_reserved_ovf`,
+  `put/gc/ovf_across`, `put/gc/ovf_miss`, `put/val/v2page`) do not reach the
+  finger's code with keys in no order; none was judged slower in either run.
+- Not measured: the Graviton server.

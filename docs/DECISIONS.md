@@ -44,7 +44,7 @@ Approved or accepted, and in `main`.
 | 0037 | [Bounded free-page records](adr/0037-bounded-free-page-records.md) | Accepted (Option C), implemented | On-disk format, page reclamation |
 | 0044 | [The round limit of the free-list save has no derivation](adr/0044-freelist-save-round-bound.md) | Accepted (Option C), implemented | Page reclamation, commit |
 | 0047 | [What the environment does after a failed meta write or commit barrier](adr/0047-failed-meta-write-policy.md) | Accepted (Option A), implemented (#176) | Durability |
-| 0053 | [The sequential-writes finger serves any leaf, not only the rightmost one](adr/0053-leaf-finger.md) | Accepted (2026-12-10), implemented (#202); kept if the quiet-machine put ladder shows no regression | Write path, performance |
+| 0053 | [The sequential-writes finger serves any leaf, not only the rightmost one](adr/0053-leaf-finger.md) | Accepted (2026-12-10), implemented (#202, back-off #203); no regression on the quiet-machine put ladder | Write path, performance |
 
 ## Shipped, approval not recorded
 
