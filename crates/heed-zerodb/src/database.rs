@@ -781,8 +781,14 @@ impl<KC, DC, C, CDUP> Database<KC, DC, C, CDUP> {
     /// let dir = tempfile::tempdir()?;
     /// // SAFETY: a fresh directory, written only by this process.
     /// let env = unsafe { EnvOpenOptions::new().max_dbs(1).open(dir.path())? };
+    /// # #[cfg(not(feature = "unique-txns"))]
+    /// # let mut setup = env.write_txn()?;
+    /// # #[cfg(feature = "unique-txns")]
+    /// # let mut setup = env.unique_write_txn()?;
+    /// let db: Database<Bytes, Bytes> = env.create_database(&mut setup, Some("words"))?;
+    /// setup.commit()?;
+    ///
     /// let mut wtxn = env.write_txn()?;
-    /// let db: Database<Bytes, Bytes> = env.create_database(&mut wtxn, Some("words"))?;
     /// {
     ///     let mut w = db.sorted_writer(&mut wtxn)?;
     ///     w.put(b"apple", b"1")?; // past the last key: appended
