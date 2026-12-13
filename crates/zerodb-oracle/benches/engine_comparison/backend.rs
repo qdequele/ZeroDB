@@ -83,6 +83,24 @@ macro_rules! bench_backend {
             /// name this backend as a type parameter.
             pub struct Marker;
 
+            /// One write txn of `keys`: ZeroDB's `put_sorted` when asked for
+            /// (`ZERODB_BENCH_PUT_SORTED=1`), else a loop of puts, with
+            /// `MDB_APPEND` when `append`.
+            fn sorted_run(env: &BEnv, db: Db, keys: &[Vec<u8>], val: &[u8], append: bool) {
+                let mut w = env.write_txn().expect("write_txn");
+                if !bench_backend!(@put_sorted db, w, keys, val, $setpage) {
+                    for k in keys {
+                        if append {
+                            db.put_with_flags(&mut w, PutFlags::APPEND, k.as_slice(), val)
+                                .expect("put append");
+                        } else {
+                            db.put(&mut w, k.as_slice(), val).expect("put");
+                        }
+                    }
+                }
+                w.commit().expect("commit");
+            }
+
             impl crate::harness::Backend for Marker {
                 const NAME: &'static str = stringify!($mod);
                 type Env = BEnv;
@@ -215,6 +233,14 @@ macro_rules! bench_backend {
                             .expect("put append");
                     }
                     w.commit().expect("commit");
+                }
+
+                fn bulk_put_sorted_append(env: &BEnv, db: Db, keys: &[Vec<u8>], val: &[u8]) {
+                    sorted_run(env, db, keys, val, true);
+                }
+
+                fn bulk_put_sorted_plain(env: &BEnv, db: Db, keys: &[Vec<u8>], val: &[u8]) {
+                    sorted_run(env, db, keys, val, false);
                 }
 
                 /// Same, through `MDB_RESERVE` (milli's document-serialization path).
@@ -763,6 +789,25 @@ macro_rules! bench_backend {
         // LMDB derives its page size from the OS; nothing to set.
         let _ = $page;
     };
+    (@put_sorted $db:ident, $w:ident, $keys:ident, $val:ident, set) => {{
+        // ADR-0054 bench axis: `ZERODB_BENCH_PUT_SORTED=1` writes the run
+        // with `put_sorted` instead of a loop of puts.
+        if crate::backend::bench_knob("ZERODB_BENCH_PUT_SORTED") {
+            // In scope for a base build without the method; unused otherwise.
+            #[allow(unused_imports)]
+            use crate::backend::PutSortedShim as _;
+            $db.put_sorted(&mut $w, $keys.iter().map(|k| (k.as_slice(), $val)))
+                .expect("put_sorted");
+            true
+        } else {
+            false
+        }
+    }};
+    (@put_sorted $db:ident, $w:ident, $keys:ident, $val:ident, noset) => {{
+        // LMDB has no batch put: the loop of puts is its form.
+        let _ = (&$db, &mut $w, $keys, $val);
+        false
+    }};
     (@nolock $flags:ident, set) => {
         // ADR-0023 bench axis: the lock file is on by default, as in LMDB.
         // `ZERODB_BENCH_NO_LOCK=1` opens every zerodb env with heed's
@@ -814,6 +859,35 @@ pub trait InitialMapSizeShim {
 impl<T: heed_zerodb::TlsUsage> InitialMapSizeShim for heed_zerodb::EnvOpenOptions<T> {
     fn initial_map_size(&mut self, _size: usize) -> &mut Self {
         panic!("ZERODB_BENCH_INITIAL_MAP is set, but this ZeroDB build has no map growth")
+    }
+}
+
+/// `put_sorted` for a ZeroDB build that predates it (ADR-0054).
+///
+/// As [`InitialMapSizeShim`]: where the inherent method exists it is the one
+/// called; this one only lets the harness compile over an older base.
+#[allow(dead_code)]
+pub trait PutSortedShim {
+    /// Refuses: this build has no sorted-run append.
+    fn put_sorted<'a, I>(
+        &self,
+        txn: &mut heed_zerodb::RwTxn,
+        entries: I,
+    ) -> heed_zerodb::Result<()>
+    where
+        I: IntoIterator<Item = (&'a [u8], &'a [u8])>;
+}
+
+impl PutSortedShim for heed_zerodb::Database<heed_zerodb::types::Bytes, heed_zerodb::types::Bytes> {
+    fn put_sorted<'a, I>(
+        &self,
+        _txn: &mut heed_zerodb::RwTxn,
+        _entries: I,
+    ) -> heed_zerodb::Result<()>
+    where
+        I: IntoIterator<Item = (&'a [u8], &'a [u8])>,
+    {
+        panic!("ZERODB_BENCH_PUT_SORTED is set, but this ZeroDB build has no put_sorted")
     }
 }
 

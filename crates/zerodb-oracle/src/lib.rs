@@ -38,6 +38,7 @@ pub mod mp;
 mod op;
 mod result;
 pub mod scenario;
+pub mod sorted_runs;
 pub mod tempdir;
 mod zerodb_engine;
 

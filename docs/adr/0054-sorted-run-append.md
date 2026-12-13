@@ -1,6 +1,6 @@
 # ADR-0054: A sorted-run append path for puts past a tree's last key
 
-- Status: Proposed
+- Status: Accepted (2026-12-13, Option B, built without the c8gd profile gate); implemented
 - Related issue: none yet; follows ADR-0053 (#202, #203)
 - Date: 2026-12-13
 - Extends: ADR-0015 (sequential-writes option), ADR-0053 (leaf finger), SPEC 03 §6.3, §6.4, §6.6
@@ -161,7 +161,7 @@ policy, separator handling and rebalance questions. Left for a later ADR, once
 B is measured and an update replay shows how long the runs between existing
 keys are.
 
-## Decision (proposed)
+## Decision
 
 **Option B, with Option E pursued separately.** B fits how LIRA's writer
 receives entries (it groups each frame's consecutive puts to one database into
@@ -334,7 +334,7 @@ also produces with `MDB_APPEND`.
 - **Spill choice.** As with the finger, the files with and without the call can
   differ after a spill.
 
-## Open questions for human review
+## Open questions for human review (answered 2026-12-13)
 
 1. **API shape.** B (one call per run, no state between calls), C (empty
    database only), or D (one entry per call, run kept in the transaction)?
@@ -345,3 +345,89 @@ also produces with `MDB_APPEND`.
    build B directly behind its new method?
 4. **Option F** (splicing runs between existing keys) as a later ADR once an
    update replay gives the run lengths: agreed?
+
+Answers, given in chat on 2026-12-13 ("B, build directly"): Option B; build it
+directly, without the c8gd profile gate first; the layout stays byte-identical
+to `APPEND` puts, as proposed; Option F is left to a later ADR.
+
+## Implementation (2026-12-13)
+
+What was built differs from B1, B2, B4 and B5 in the points below; each keeps
+the decision's guarantees. SPEC 03 §6.7 states the result.
+
+- **API: a writer handle, and `put_sorted` on top.** `Database::sorted_writer`
+  returns a `SortedWriter` that holds `&mut RwTxn` until dropped, with one
+  `put(key, value)` per entry; `put_sorted(txn, entries)` feeds an iterator
+  through one writer. The handle lets the typed crate and the heed adapter
+  encode each entry with their codecs, and lets a caller feed a run entry by
+  entry without collecting it. It keeps B's guarantee: the borrow, not a
+  hook, is what makes the held path safe between puts. The state between
+  puts lives in the handle, not in the transaction (unlike Option D).
+- **Append mode reuses the `APPEND` put's code.** Entering append mode takes
+  the right spine with `rightmost_path_into` and inserts with the `APPEND`
+  put's own apply step (which touches the path); each later entry inserts at
+  the next slot of the held leaf with the `APPEND` end-of-page split, and the
+  split and root-grow code keeps the path. There is no separate frame-stack
+  builder and no F1-style verification: the spine is freshly descended when
+  taken, then held under the borrow. The record counters are updated per
+  entry by that code. B3 holds by construction, and the tests check it.
+- **Spills.** Instead of keeping the spine out of the spill victims (B4), the
+  writer leaves append mode when a spill is due, lets the spill run as an
+  ordinary put's entry would, and takes the spine again on the next append.
+  Spill points fall exactly where a loop of puts puts them, and the spill
+  code is unchanged.
+- **Finger.** Entering append mode drops the tree's finger; leaving it (a key
+  not past the last one, a spill, the drop of the writer) offers the path to
+  the finger on a tree with sequential writes on.
+- **Debug cross-check.** Every append, not every closed leaf, re-descends and
+  compares with the held path (SPEC 03 §6.7 S5).
+- **Tests.** `zerodb/tests/sorted_run.rs`: byte identity with an `APPEND`-put
+  loop (empty and populated tree, overflow values, sequential writes on and
+  off), seeded random runs (keys equal to the last key, inside the tree, out
+  of order) mixed with puts, deletes, range deletes, commits and aborts
+  against a `BTreeMap` with `check_image` after every commit, refused
+  entries, `MapFull` poisoning, a reversed comparator, mid-run spills, and
+  plain puts after a run. The oracle's `sorted_run_differential` compares
+  runs against a loop of `mdb_put` in the fork after every step, commit and
+  abort, natively and through the heed adapter (a scripted case and a
+  proptest). Page counts against `MDB_APPEND` follow from the byte identity
+  with `APPEND` puts, whose counts `ascending_fill_parity` checks against the
+  end-of-page model; no separate test was added. The fuzz coverage is a new
+  target, `diff_sorted`, rather than a `diff_ops` operation, so the `Op`
+  encoding and its recorded seeds stay unchanged; `just fuzz-quick` runs it
+  for 2 minutes. Crash coverage is the run variant of the H0–H4 kill matrix
+  in `zerodb/tests/crash_smoke.rs` rather than a fault-injection case: the
+  commit pipeline is unchanged and the run only changes which dirty pages it
+  writes.
+
+### Measured (2026-12-13)
+
+Apple M6, 4 KiB pages, `ZERODB_BENCH_SEQUENTIAL_WRITES=1`. "Before" is a
+loop of `APPEND` puts with the finger (plain puts for `mixed`), "after" is
+`put_sorted`, from one bench binary with
+`CAND_ENV=ZERODB_BENCH_PUT_SORTED=1`; LMDB is a loop of `MDB_APPEND` (plain
+`mdb_put` for `mixed`). Every timed transaction includes its commit.
+
+| rung | LMDB | ZeroDB before | ZeroDB after | after ÷ before (run 1, 5 rounds) | after ÷ before (run 2, 7 rounds) |
+|---|---:|---:|---:|---:|---:|
+| `put/sorted/empty` (50k entries) | 3.19 ms | 4.50 ms | 2.60 ms | 0.54 (±0.26) | 0.68 (±0.16) |
+| `put/sorted/beyond` (25k past 25k) | 1.32 ms | 2.05 ms | 1.52 ms | 0.68 (±0.30) | 0.66 (±0.09) |
+| `put/sorted/mixed` (25k, half inside) | 5.62 ms | 3.74 ms | 3.34 ms | 0.86 (±0.20) | 0.86 (±0.26) |
+
+Times are run 2's. **Both runs are invalid as verdicts:** the LMDB control
+moved 4–34 % between halves on a loaded machine (another process at up to
+580 % CPU during run 1, load 3.5 during run 2). The two runs agree on the
+ratios. `mixed` does not regress.
+
+`empty` and `beyond` sit just above the 0.6 target. A `sample` profile of
+`put/sorted/beyond` (10 s each side) splits the timed transaction: the commit
+takes the same samples on both sides (291 and 303), and the put loop goes
+from 2.53 times the commit's samples to 1.33 times. The put path alone is
+therefore at about 0.53 × before, and the transaction at
+(1.33 + 1) ÷ (2.53 + 1) = 0.66, which is the bench's number: the commit's
+fixed cost, not the append path, keeps these rungs above 0.6. The 2M-entry
+probe without the commit in the timed part gave 0.45 (0.058–0.065 s against
+0.129–0.135 s, files byte-identical).
+
+Still to measure: the A/B on a quiet machine for a valid verdict, and the
+end-to-end LIRA import on the c8gd once LIRA calls `put_sorted`.

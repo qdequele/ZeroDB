@@ -47,6 +47,13 @@ pub trait Backend {
     fn bulk_put_abort(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8]);
     fn bulk_put_append(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8]);
     fn bulk_put_reserved(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8]);
+    /// One write txn of `keys`: a loop of `MDB_APPEND` puts, or ZeroDB's
+    /// `put_sorted` when `ZERODB_BENCH_PUT_SORTED=1` (SPEC 03 §6.7). Keys
+    /// MUST ascend past the database's last key.
+    fn bulk_put_sorted_append(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8]);
+    /// The same with plain puts in the loop, for keys that may land inside
+    /// the tree.
+    fn bulk_put_sorted_plain(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8]);
     fn commit_churn(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>], val: &[u8], per_txn: usize);
     fn delete_keys(env: &Self::Env, db: Self::Db, keys: &[Vec<u8>]) -> usize;
     fn delete_range(env: &Self::Env, db: Self::Db, lo: &[u8], hi: &[u8]) -> usize;

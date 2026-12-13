@@ -57,7 +57,7 @@ mod txn;
 #[cfg(feature = "unique-txns")]
 mod unique;
 
-pub use self::database::{Database, DatabaseOpenOptions, DatabaseStat};
+pub use self::database::{Database, DatabaseOpenOptions, DatabaseStat, SortedWriter};
 pub use self::env::{
     env_closing_event, CompactionOption, DefaultComparator, Env, EnvClosingEvent, EnvInfo,
     EnvOpenOptions, EnvStat, FlagSetMode, IntegerComparator, DATA_FILE_NAME,

@@ -45,6 +45,7 @@ Approved or accepted, and in `main`.
 | 0044 | [The round limit of the free-list save has no derivation](adr/0044-freelist-save-round-bound.md) | Accepted (Option C), implemented | Page reclamation, commit |
 | 0047 | [What the environment does after a failed meta write or commit barrier](adr/0047-failed-meta-write-policy.md) | Accepted (Option A), implemented (#176) | Durability |
 | 0053 | [The sequential-writes finger serves any leaf, not only the rightmost one](adr/0053-leaf-finger.md) | Accepted (2026-12-10), implemented (#202, back-off #203); no regression on the quiet-machine put ladder | Write path, performance |
+| 0054 | [A sorted-run append path for puts past a tree's last key](adr/0054-sorted-run-append.md) | Accepted (2026-12-13, Option B), implemented; put path about 0.53× an `APPEND`-put loop, bench verdict pending a quiet machine | Write path, performance, beyond LMDB |
 
 ## Shipped, approval not recorded
 
@@ -89,7 +90,6 @@ Awaiting a decision. Nothing here is implemented in `main`.
 | 0050 | [Dense, offset-addressed storage for fixed-width records (vectors)](adr/0050-fixed-width-record-arrays.md) | Proposed; steady state: chunking wins 2.4–2.6× at 1024 dims, loses 0.69–0.87× at 768 (page-crossing records); at 16 KiB, chunks beat items but items on 4 KiB pages stay fastest at 768; layout per record size open; no format change approved | Vectors, hannoy, on-disk format |
 | 0051 | [Aligned value reads, for zero-copy vectors](adr/0051-aligned-values.md) | Proposed: Option A in full; offset 5 costs 31–71 % in cache on Graviton4 and x86-64 (AVX2); no format change | Vectors, hannoy, dirty pages |
 | 0052 | [A lazy backing: pages fetched on demand, with asynchronous prefetch](adr/0052-lazy-backing.md) | Draft, awaiting approval | Read path, concurrency, `unsafe` policy, beyond LMDB |
-| 0054 | [A sorted-run append path for puts past a tree's last key](adr/0054-sorted-run-append.md) | Proposed: `put_sorted` appends runs at the right edge, byte-identical to `APPEND` puts; probe bounds the saving at ~40 ns per entry on an empty tree; gated on a c8gd writer profile | Write path, performance, beyond LMDB |
 
 ## Measured and not adopted
 

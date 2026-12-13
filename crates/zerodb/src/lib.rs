@@ -61,7 +61,7 @@ pub use zerodb_core::rotxn::{
     collect_entries_flagged, for_each_entry_flagged, free_page_count, free_record_stats,
     named_databases, Database, DatabaseStat, FreeRecordStats, RoRange, RoTxn, TxnRead,
 };
-pub use zerodb_core::rwtxn::{PutFlags, RwCursor, RwTxn};
+pub use zerodb_core::rwtxn::{PutFlags, RwCursor, RwTxn, SortedWriter};
 
 /// The **native default** name of the single data file inside an env directory
 /// (ZeroDB's own file format, SPEC 02 §8).

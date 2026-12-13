@@ -11,6 +11,8 @@
 //! | H4        | txn 2       |
 //!
 //! plus data consistency for the recovered txn and a clean invariant walk.
+//! The matrix runs twice: with plain puts, and with both txns written as
+//! sorted runs (SPEC 03 §6.7), whose keys land past the tree's last key.
 //!
 //! Mechanism note (REC-17): process death does not tear writes — the OS page
 //! cache survives — so this validates the pipeline's *control-flow ordering*
@@ -29,6 +31,7 @@ const MAP: usize = 4 << 20;
 
 const CHILD_ENV_VAR: &str = "ZDB_CRASH_CHILD_HOOK";
 const DIR_ENV_VAR: &str = "ZDB_CRASH_CHILD_DIR";
+const SORTED_ENV_VAR: &str = "ZDB_CRASH_CHILD_SORTED";
 
 fn open(dir: &Path) -> Env {
     let mut opts = EnvOpenOptions::new();
@@ -69,23 +72,32 @@ fn crash_child_runner() {
         return;
     };
     let dir = PathBuf::from(std::env::var(DIR_ENV_VAR).expect("child dir env var"));
+    let sorted = std::env::var(SORTED_ENV_VAR).is_ok();
     let env = open(&dir);
     let db = env.main_database();
+    let put_all = |wtxn: &mut zerodb::RwTxn<'_>, prefix: &str, byte: u8| {
+        let keys: Vec<Vec<u8>> = (0..300u32)
+            .map(|i| format!("{prefix}{i:04}").into_bytes())
+            .collect();
+        let val = [byte; 64];
+        if sorted {
+            db.put_sorted(wtxn, keys.iter().map(|k| (k.as_slice(), val.as_slice())))
+                .unwrap();
+        } else {
+            for k in &keys {
+                db.put(wtxn, k, &val).unwrap();
+            }
+        }
+    };
     // Txn 1: the baseline commit (completes normally).
     let mut wtxn = env.write_txn().unwrap();
-    for i in 0..300u32 {
-        db.put(&mut wtxn, format!("base{i:04}").as_bytes(), &[1u8; 64])
-            .unwrap();
-    }
+    put_all(&mut wtxn, "base", 1);
     wtxn.commit().unwrap();
     assert_eq!(env.txnid(), 1);
     // Txn 2: dies at the target hook point.
     env.set_commit_hook(Some(Arc::new(AbortAt(hook_from_name(&hook_name)))));
     let mut wtxn = env.write_txn().unwrap();
-    for i in 0..300u32 {
-        db.put(&mut wtxn, format!("crash{i:04}").as_bytes(), &[2u8; 64])
-            .unwrap();
-    }
+    put_all(&mut wtxn, "crash", 2);
     db.delete(&mut wtxn, b"base0000").unwrap();
     let _ = wtxn.commit(); // aborts the process at the hook
     unreachable!("the commit hook must have killed the process");
@@ -97,19 +109,29 @@ fn h0_to_h4_kill_matrix_recovers_per_rec6() {
     if std::env::var(CHILD_ENV_VAR).is_ok() {
         return;
     }
+    for sorted in [false, true] {
+        kill_matrix(sorted);
+    }
+}
+
+fn kill_matrix(sorted: bool) {
     let exe = std::env::current_exe().expect("test executable path");
     for hook in ["H0", "H1", "H2", "H3", "H4"] {
-        let dir =
-            std::env::temp_dir().join(format!("zerodb-crash-smoke-{}-{hook}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "zerodb-crash-smoke-{}-{hook}-{sorted}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create crash dir");
 
-        let status = Command::new(&exe)
-            .args(["crash_child_runner", "--exact", "--nocapture"])
+        let mut cmd = Command::new(&exe);
+        cmd.args(["crash_child_runner", "--exact", "--nocapture"])
             .env(CHILD_ENV_VAR, hook)
-            .env(DIR_ENV_VAR, &dir)
-            .status()
-            .expect("spawn child");
+            .env(DIR_ENV_VAR, &dir);
+        if sorted {
+            cmd.env(SORTED_ENV_VAR, "1");
+        }
+        let status = cmd.status().expect("spawn child");
         assert!(
             !status.success(),
             "{hook}: the child must die mid-commit, got {status:?}"

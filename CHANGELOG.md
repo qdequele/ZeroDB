@@ -8,6 +8,13 @@ the release workflow publishes the section matching the tag as the GitHub releas
 
 ### Added
 
+- **Sorted-run append** (ADR-0054; LMDB has no such call).
+  `Database::put_sorted(txn, entries)` and `Database::sorted_writer(txn)`,
+  native, typed and through the heed adapter, put a run of entries with the
+  semantics of `put`; keys that sort after the database's last key are
+  appended at the right edge of the tree from a held path, without a descent
+  per put, and leave the file a loop of `APPEND` puts leaves (SPEC 03 §6.7).
+  A caller that does not call them sees no change.
 - **Map growth on demand** (ADR-0036, opt-in; LMDB has no such option).
   `EnvOpenOptions::initial_map_size(bytes)`, native and through the heed
   adapter, maps only `bytes` at open and, under `WRITE_MAP`, sets the data

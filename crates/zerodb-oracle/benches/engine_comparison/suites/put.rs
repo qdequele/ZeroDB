@@ -40,6 +40,13 @@
 //!   live values (`miss`: no run fits, the file is extended). They time the
 //!   overflow-run search when no single record holds a run (SPEC 05 GC-21):
 //!   the cross-record merge on a hit, and its cost on a miss.
+//! * `sorted/{empty,beyond,mixed}` — sorted runs (SPEC 03 §6.7, ADR-0054):
+//!   ascending keys into an empty database, ascending keys past the last key
+//!   of a populated one (both a loop of `MDB_APPEND` puts), and runs that
+//!   alternate between keys inside the tree and keys past its end (a loop of
+//!   plain puts). With `ZERODB_BENCH_PUT_SORTED=1` the ZeroDB side writes
+//!   each run with `put_sorted` instead; A/B it with
+//!   `CAND_ENV=ZERODB_BENCH_PUT_SORTED=1` on a clean tree.
 
 use criterion::{BatchSize, Criterion, Throughput};
 
@@ -58,6 +65,57 @@ pub fn run(c: &mut Criterion, cfg: &Cfg) {
     family_api(c, cfg);
     family_over(c, cfg);
     family_gc(c, cfg);
+    family_sorted(c, cfg);
+}
+
+fn family_sorted(c: &mut Criterion, cfg: &Cfg) {
+    let val = vec![0xABu8; VAL];
+    let keys = ascending_keys(N);
+
+    let mut g = group(c, "put/sorted/empty", keys.len());
+    pair!(
+        wr_fresh,
+        bulk_put_sorted_append,
+        &mut g,
+        cfg.page,
+        true,
+        &keys,
+        &val
+    );
+    g.finish();
+
+    // The first half loaded, the second half put as one run past its end.
+    let (head, tail) = keys.split_at(N / 2);
+    let mut g = group(c, "put/sorted/beyond", tail.len());
+    pair!(
+        wr_loaded,
+        bulk_put_sorted_append,
+        &mut g,
+        &Seed::named(cfg.page, head, &val),
+        tail,
+        &val
+    );
+    g.finish();
+
+    // The even keys of the first half loaded; the run alternates 100 odd
+    // keys inside the tree with 100 keys past its end.
+    let even: Vec<Vec<u8>> = head.iter().step_by(2).cloned().collect();
+    let odd: Vec<Vec<u8>> = head.iter().skip(1).step_by(2).cloned().collect();
+    let mut mixed = Vec::with_capacity(odd.len() + tail.len());
+    for (inside, past) in odd.chunks(100).zip(tail.chunks(100)) {
+        mixed.extend_from_slice(inside);
+        mixed.extend_from_slice(past);
+    }
+    let mut g = group(c, "put/sorted/mixed", mixed.len());
+    pair!(
+        wr_loaded,
+        bulk_put_sorted_plain,
+        &mut g,
+        &Seed::named(cfg.page, &even, &val),
+        &mixed,
+        &val
+    );
+    g.finish();
 }
 
 fn family_order(c: &mut Criterion, cfg: &Cfg) {

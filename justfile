@@ -89,7 +89,8 @@ stress:
 # decoding, hostile-image open, and LMDB vs ZeroDB through the heed adapter,
 # 3 min of the generated scenarios (comparators and `delete_range`, live
 # readers at several snapshots, reopen and read-only sequences, `MapFull`),
-# then 200 generated multi-process sequences.
+# 2 min of sorted-run scripts against `mdb_put` loops, then 200 generated
+# multi-process sequences.
 #
 # Fuzz gate for every change (CI runs it on every PR).
 fuzz-quick:
@@ -97,6 +98,7 @@ fuzz-quick:
     cargo +nightly fuzz run fuzz_page_decode -- -max_total_time=120
     cargo +nightly fuzz run fuzz_image_open -- -max_total_time=120
     ZERODB_FUZZ_PAIR=heed cargo +nightly fuzz run diff_ops -- -max_total_time=120
+    cargo +nightly fuzz run diff_sorted -- -max_total_time=120
     cargo +nightly fuzz run diff_scenarios -- -max_total_time=180 -max_len=1200 -len_control=0
     ZERODB_MP_CASES=200 cargo test --release -p zerodb-oracle --test multi_process mp_generated
 

@@ -941,6 +941,65 @@ dirty frames the slow path would have produced (same bytes, same pgnos), and
 the commit pipeline (SPEC 04 §9) is untouched. Every REC-6 cut point recovers
 as before.
 
+### §6.7 — Sorted-run append (beyond LMDB; ADR-0054, 2026-12-13)
+
+`Database::sorted_writer(txn)` returns a `SortedWriter` that holds the write
+txn mutably until dropped; `Database::put_sorted(txn, entries)` feeds one run
+through such a writer. The typed crate and the heed adapter expose both, with
+their codecs. LMDB has no counterpart; a caller that never uses them sees no
+change.
+
+**S1 — semantics.** Every `SortedWriter::put(key, value)` is a
+`Database::put`: it inserts or replaces, refuses nothing for being out of
+order, and validates sizes the same way (`BadValSize` leaves the tree as it
+was). `put_sorted` stops at the first error, with the entries before it
+applied. `MapFull` poisons the txn as a plain put does; a poisoned txn
+refuses with `BadTxn`.
+
+**S2 — the append path.** A key that sorts strictly after the tree's last key
+(under the tree's comparator, §2.0) is appended at the right edge. The first
+such key takes the right spine (`rightmost_path_into`), touches it (§5) and
+inserts with the `APPEND` rules (§6.3), exactly as an `APPEND` put; the
+writer then keeps that path, its leaf frame on the new cell. Each further
+key past the last one inserts at the next slot of the held leaf with the
+`APPEND` end-of-page split (§6.4); a split leaves the path on the new right
+page (§6.5), and a root grow adds the new root frame (§9). No per-put
+descent or path check runs: the `&mut` borrow means nothing else can change
+the tree while the writer holds the path, and the writer drops the path
+before anything that could (S4). Any other key (at or before the last key)
+goes through the ordinary put, finger included (§6.6), which cannot change
+the last key.
+
+**S3 — layout.** With no spill between them, a run past the tree's last key
+leaves the same pages, the same bytes and the same page numbers as a loop of
+`APPEND` puts of the same entries, with the sequential-writes setting on or
+off. The entry count, page counts and depth in the tree record follow the
+same rules.
+
+**S4 — spills and the finger.** Before an append the writer checks the spill
+condition of SPEC 04 TXN-68; when a spill is due it drops the path, runs the
+spill as an ordinary put's entry would, and takes the spine again on the next
+append. Spill points therefore fall where they fall for a loop of puts. When
+it stops appending (a key not past the last one, a spill, or the drop of the
+writer) on a tree with sequential writes on, the writer offers its path to
+the finger (§6.6 F2), so plain puts that follow the run hit it. Entering
+append mode drops the tree's finger first (F3).
+
+**S5 — debug cross-check.** In `debug_assertions` builds each append
+re-descends to the key with §2 and asserts it lands on the held path, finds
+the key, and that every frame is dirty in this txn.
+
+**Crash safety.** As for the finger, nothing reaches disk but the dirty
+frames a loop of puts would produce; the commit pipeline (SPEC 04 §9) is
+unchanged.
+
+Tests: `zerodb/tests/sorted_run.rs` (byte identity with `APPEND` puts,
+random runs against a model with deletes, range deletes and aborts, errors,
+a custom comparator, spills, puts after a run), the oracle's
+`sorted_run_differential` against a loop of `mdb_put` (native and through
+the adapter), the `diff_sorted` fuzz target, and the run variant of
+`zerodb/tests/crash_smoke.rs`.
+
 ---
 
 ## §7 — Write-cursor ops: put_current / del_current

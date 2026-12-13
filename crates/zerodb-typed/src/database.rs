@@ -611,6 +611,45 @@ impl<KC, DC> Database<KC, DC> {
         Ok(outcome?)
     }
 
+    /// Put every entry of `entries`, in order, as [`Database::put`] does.
+    /// Entries whose keys sort strictly after the database's last key are
+    /// appended at the right edge of the tree without a descent; the others
+    /// go through the ordinary put (SPEC 03 §6.7, ADR-0054). Stops at the
+    /// first error and returns it; the entries before it stay applied.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::put`].
+    pub fn put_sorted<'a, I>(&self, txn: &mut RwTxn<'_>, entries: I) -> Result<()>
+    where
+        KC: BytesEncode<'a> + 'a,
+        DC: BytesEncode<'a> + 'a,
+        I: IntoIterator<Item = (&'a KC::EItem, &'a DC::EItem)>,
+    {
+        let mut w = self.sorted_writer(txn)?;
+        for (k, v) in entries {
+            w.put(k, v)?;
+        }
+        Ok(())
+    }
+
+    /// Start a run of puts into this database: a [`SortedWriter`] that holds
+    /// the transaction until dropped (SPEC 03 §6.7, ADR-0054).
+    ///
+    /// # Errors
+    ///
+    /// Engine errors, such as [`crate::MdbError::BadTxn`] on a poisoned
+    /// transaction.
+    pub fn sorted_writer<'t, 'env>(
+        &self,
+        txn: &'t mut RwTxn<'env>,
+    ) -> Result<SortedWriter<'t, 'env, KC, DC>> {
+        Ok(SortedWriter {
+            inner: self.inner.sorted_writer(txn)?,
+            marker: PhantomData,
+        })
+    }
+
     /// Delete `key`; whether it existed.
     ///
     /// # Errors
@@ -642,5 +681,32 @@ impl<KC, DC> Database<KC, DC> {
         // A count of entries in one map fits in `usize` on 64-bit targets,
         // the only ones ZeroDB supports.
         Ok(usize::try_from(n).unwrap_or(usize::MAX))
+    }
+}
+
+/// A run of puts into one database, from [`Database::sorted_writer`]. Each
+/// [`put`](SortedWriter::put) inserts or replaces as [`Database::put`] does;
+/// keys past the database's last key are appended at the right edge of the
+/// tree without a descent (SPEC 03 §6.7, ADR-0054).
+pub struct SortedWriter<'t, 'env, KC, DC> {
+    inner: zerodb::SortedWriter<'t, 'env>,
+    marker: PhantomData<fn() -> (KC, DC)>,
+}
+
+impl<KC, DC> SortedWriter<'_, '_, KC, DC> {
+    /// Insert or replace `key`, as [`Database::put`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encoding`], or engine errors such as
+    /// [`crate::MdbError::BadValSize`] and [`crate::MdbError::MapFull`].
+    pub fn put<'a>(&mut self, key: &'a KC::EItem, data: &'a DC::EItem) -> Result<()>
+    where
+        KC: BytesEncode<'a>,
+        DC: BytesEncode<'a>,
+    {
+        let k = encode_key::<KC>(key)?;
+        let v = DC::bytes_encode(data).map_err(Error::Encoding)?;
+        self.inner.put(&k, &v)
     }
 }
