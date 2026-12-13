@@ -179,6 +179,37 @@ identical either way.
 get 3–5 % slower. Turn it on for tables whose keys only grow (internal ids,
 timestamps), and leave it off for random keys.
 
+### Sorted runs
+
+When you already hold entries sorted by key, as an indexer's merge produces
+them, write them as one run instead of one `put` each (ADR-0054, beyond
+LMDB):
+
+```rust
+// heed adapter; the native and typed `Database`s have the same two calls.
+db.put_sorted(&mut wtxn, entries.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))?;
+
+// Or entry by entry, when the entries arrive one at a time:
+{
+    let mut w = db.sorted_writer(&mut wtxn)?;
+    for (k, v) in &entries {
+        w.put(k, v)?;
+    }
+} // drop the writer before using `wtxn` again
+```
+
+Every entry is a plain `put`: it inserts or replaces, and nothing is refused
+for being out of order. Entries whose keys sort after the database's last key
+are appended at the right edge of the tree from a path the writer holds, with
+no descent per entry; the others go through the ordinary put. The file is the
+one a loop of `APPEND` puts would write. `put_sorted` stops at the first
+error, with the entries before it applied.
+
+**Cost:** none for callers that do not use it. Runs past the last key take
+about half the CPU of an `APPEND`-put loop with `sequential_writes` (Apple
+M6, 2026-12-13); entries that land inside the tree cost what `put` costs.
+Use it for loads into new databases and for the tail of sorted updates.
+
 ### Dirty memory bound
 
 A write transaction keeps its modified pages in memory until it commits. Past
