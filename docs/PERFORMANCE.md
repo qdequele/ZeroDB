@@ -269,7 +269,7 @@ macOS runs are indicative only: they add macOS-only effects such as
 | `get` | `get/db/root`, `get/access/hot`, `get/size/n1k`, `get/key/k8`, `get/val/v8` | Named-database resolution; per-call overhead vs locality (`hot`, `seq`, `rand`, `miss`); tree depth (`n1k` → `n1m`); key width (`k8` → `k128`); value width into overflow pages (`v8` → `v2page`, with `*_touch` rungs that actually read the value) |
 | `scan` | `scan/full/fwd`, `scan/range/1pct` | Leaf walking forward and backward, a walk past every cache (`full/big`), `skip`/`take`, range and prefix bounds, first and last, `len` |
 | `seek` | `seek/ge/seq` | Ascending, random and between-key positioning |
-| `put` | `put/order/append`, `put/val/v8`, `put/api/plain`, `put/over/same_size` | Declared, undeclared and random order; value width; `MDB_RESERVE`; overwrites that fit or grow; write-cursor rewrites; draws from one large free-list entry; sorted runs through `put_sorted` (`put/sorted/*`) |
+| `put` | `put/order/append`, `put/val/v8`, `put/api/plain`, `put/over/same_size` | Declared, undeclared and random order; value width; `MDB_RESERVE`; overwrites that fit or grow; write-cursor rewrites; draws from one large free-list entry; sorted runs (`put/sorted/*`: a loop of puts by default, `put_sorted` with `ZERODB_BENCH_PUT_SORTED=1`) |
 | `del` | `del/bulk/half` | Per-key deletes, `delete_range`, write-cursor drains forward and backward, `clear`, delete and re-insert churn, batched random deletes, one delete per txn |
 | `commit` | `commit/batch/n10k`, `commit/sync/n100` | Per-commit overhead (`n10k` → `n1`), with and without fsync |
 | `mixed` | — | `mixed/rw/8dbs`: reads through a write txn over 8 databases, milli's extractor pattern |
