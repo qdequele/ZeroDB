@@ -29,6 +29,7 @@ mod readers_full_differential;
 mod scenario_proptest;
 mod scenario_regressions;
 mod skip_differential;
+mod sorted_run_differential;
 mod stat_differential;
 mod unnamed_root_differential;
 mod write_differential;

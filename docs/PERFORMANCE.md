@@ -269,7 +269,7 @@ macOS runs are indicative only: they add macOS-only effects such as
 | `get` | `get/db/root`, `get/access/hot`, `get/size/n1k`, `get/key/k8`, `get/val/v8` | Named-database resolution; per-call overhead vs locality (`hot`, `seq`, `rand`, `miss`); tree depth (`n1k` → `n1m`); key width (`k8` → `k128`); value width into overflow pages (`v8` → `v2page`, with `*_touch` rungs that actually read the value) |
 | `scan` | `scan/full/fwd`, `scan/range/1pct` | Leaf walking forward and backward, a walk past every cache (`full/big`), `skip`/`take`, range and prefix bounds, first and last, `len` |
 | `seek` | `seek/ge/seq` | Ascending, random and between-key positioning |
-| `put` | `put/order/append`, `put/val/v8`, `put/api/plain`, `put/over/same_size` | Declared, undeclared and random order; value width; `MDB_RESERVE`; overwrites that fit or grow; write-cursor rewrites; draws from one large free-list entry |
+| `put` | `put/order/append`, `put/val/v8`, `put/api/plain`, `put/over/same_size` | Declared, undeclared and random order; value width; `MDB_RESERVE`; overwrites that fit or grow; write-cursor rewrites; draws from one large free-list entry; sorted runs (`put/sorted/*`: a loop of puts by default, `put_sorted` with `ZERODB_BENCH_PUT_SORTED=1`) |
 | `del` | `del/bulk/half` | Per-key deletes, `delete_range`, write-cursor drains forward and backward, `clear`, delete and re-insert churn, batched random deletes, one delete per txn |
 | `commit` | `commit/batch/n10k`, `commit/sync/n100` | Per-commit overhead (`n10k` → `n1`), with and without fsync |
 | `mixed` | — | `mixed/rw/8dbs`: reads through a write txn over 8 databases, milli's extractor pattern |
@@ -515,6 +515,7 @@ LMDB". Ratios are before → after.
 | `WRITE_MAP` dirty-page test from per-page bits (opt-in mode) | Each level of a descent asks whether its page is already dirty; on a large in-map write txn that hash probe missed the cache (15–17 % of a bulk insert). Two bits per page now answer it once the txn holds 64 frames. LMDB skips the question under `MDB_WRITEMAP`; ZeroDB still needs the answer because map pages are validated and dirty frames are not. | with `WRITE_MAP`: `put/order/seq` 1.12× → 0.99×, `commit/batch/n10k` 1.11× → 1.00×, `put/api/plain` 1.12× → 0.99× (WM) |
 | End splits on ascending inserts | Full branch and leaf pages split at the end on an end insert, as LMDB does, so ascending loads build LMDB's page counts. | 20k ascending keys: 949 → 480 branch pages (LMDB 558) |
 | Sequential-writes option (ADR-0015, opt-in, beyond LMDB) | A per-tree rightmost-leaf finger lets ascending puts skip the descent. Off by default, because random puts get 3–5 % slower. | `put/val/v8` 0.83× → 0.66× |
+| Sorted-run append (ADR-0054, new call, beyond LMDB) | `put_sorted` / `sorted_writer` hold the right-spine path between entries and append keys past the last key with the `APPEND` insert code, with no descent per entry. | `put/sorted/empty` 0.54–0.68× and `put/sorted/beyond` 0.66–0.68× of an `APPEND`-put loop with the finger; put path alone about 0.53× (Apple M6, loaded machine, verdicts invalid on drift) |
 
 #### Deletes
 

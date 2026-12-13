@@ -65,7 +65,7 @@ pub use zerodb::{
     LOCK_FILE_NAME, MAX_KEY_SIZE,
 };
 
-pub use database::Database;
+pub use database::{Database, SortedWriter};
 pub use error::{Error, Result};
 pub use iter::{RoIter, RoPrefix, RoRange, RoRevIter, RoRevPrefix, RoRevRange};
 pub use reserved::ReservedSpace;

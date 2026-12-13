@@ -311,6 +311,7 @@ mod delete;
 mod finger;
 mod freelist;
 mod insert;
+mod sorted;
 mod spill;
 #[cfg(test)]
 mod tests;
@@ -324,6 +325,7 @@ use delete::*;
 use finger::*;
 pub use insert::PutFlags;
 use insert::*;
+pub use sorted::SortedWriter;
 
 fn poisoned_error() -> Error {
     Error::Io(std::io::Error::other(

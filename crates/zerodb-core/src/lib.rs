@@ -76,6 +76,6 @@ pub use rotxn::{
     collect_entries_flagged, for_each_entry_flagged, named_databases, Database, RoRange, RoTxn,
     TxnRead,
 };
-pub use rwtxn::{PutFlags, RwCursor, RwTxn};
+pub use rwtxn::{PutFlags, RwCursor, RwTxn, SortedWriter};
 
 pub use error::{Error, MdbError, Result};

@@ -96,7 +96,8 @@ A runnable version is in [`crates/zerodb/examples/basic.rs`](crates/zerodb/examp
   Each meta page carries a checksum either way.
 - **A few things LMDB lacks:** nested read transactions inside a write
   transaction, a reader list, compaction with bounded memory and an atomic
-  destination, and opt-in fast paths for sequential writes.
+  destination, opt-in fast paths for sequential writes, and `put_sorted`
+  for runs of entries already sorted by key.
 
 ## Status
 

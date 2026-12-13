@@ -741,6 +741,81 @@ impl<KC, DC, C, CDUP> Database<KC, DC, C, CDUP> {
         outcome.map_err(Error::Io)
     }
 
+    /// Put every entry of `entries`, in order, with the semantics of
+    /// [`Database::put`]. Entries whose keys sort strictly after the
+    /// database's last key are appended at the right edge of the tree
+    /// without a descent; the others go through the ordinary put. Stops at
+    /// the first error and returns it; the entries before it stay applied.
+    ///
+    /// A ZeroDB extension beyond heed (SPEC 03 §6.7, ADR-0054); LMDB has no
+    /// counterpart. See [`Database::sorted_writer`] for a run fed entry by
+    /// entry.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::put`].
+    pub fn put_sorted<'a, I>(&self, txn: &mut RwTxn, entries: I) -> Result<()>
+    where
+        KC: BytesEncode<'a> + 'a,
+        DC: BytesEncode<'a> + 'a,
+        I: IntoIterator<Item = (&'a KC::EItem, &'a DC::EItem)>,
+    {
+        let mut w = self.sorted_writer(txn)?;
+        for (k, v) in entries {
+            w.put(k, v)?;
+        }
+        Ok(())
+    }
+
+    /// Start a run of puts into this database: a [`SortedWriter`] that holds
+    /// the transaction until dropped. A ZeroDB extension beyond heed (SPEC 03
+    /// §6.7, ADR-0054).
+    ///
+    /// The writer borrows the transaction: drop it (end its scope) before
+    /// using the transaction again or committing.
+    ///
+    /// ```
+    /// use heed::types::Bytes;
+    /// use heed::{Database, EnvOpenOptions};
+    ///
+    /// let dir = tempfile::tempdir()?;
+    /// // SAFETY: a fresh directory, written only by this process.
+    /// let env = unsafe { EnvOpenOptions::new().max_dbs(1).open(dir.path())? };
+    /// # #[cfg(not(feature = "unique-txns"))]
+    /// # let mut setup = env.write_txn()?;
+    /// # #[cfg(feature = "unique-txns")]
+    /// # let mut setup = env.unique_write_txn()?;
+    /// let db: Database<Bytes, Bytes> = env.create_database(&mut setup, Some("words"))?;
+    /// setup.commit()?;
+    ///
+    /// let mut wtxn = env.write_txn()?;
+    /// {
+    ///     let mut w = db.sorted_writer(&mut wtxn)?;
+    ///     w.put(b"apple", b"1")?; // past the last key: appended
+    ///     w.put(b"banana", b"2")?; // appended
+    ///     w.put(b"aardvark", b"0")?; // before the last key: an ordinary put
+    /// } // the writer ends here and releases the transaction
+    /// db.put_sorted(&mut wtxn, [(&b"cherry"[..], &b"3"[..])])?;
+    /// assert_eq!(db.len(&wtxn)?, 4);
+    /// wtxn.commit()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Mdb(BadTxn)` on a poisoned transaction.
+    pub fn sorted_writer<'t, 'p>(
+        &self,
+        txn: &'t mut RwTxn<'p>,
+    ) -> Result<SortedWriter<'t, 'p, KC, DC>> {
+        self.assert_env(txn);
+        let inner = self.inner.sorted_writer(txn.zdb_mut())?;
+        Ok(SortedWriter {
+            inner,
+            marker: PhantomData,
+        })
+    }
+
     /// `delete(txn, key)`: whether the key existed.
     ///
     /// # Errors
@@ -1121,5 +1196,32 @@ fn custom_comparator<C: Comparator + 'static>() -> Option<Box<dyn zerodb::Compar
         None
     } else {
         Some(Box::new(HeedComparator::<C>(PhantomData)))
+    }
+}
+
+/// A run of puts into one database, from [`Database::sorted_writer`]. Each
+/// [`put`](SortedWriter::put) inserts or replaces as [`Database::put`] does;
+/// keys past the database's last key are appended at the right edge of the
+/// tree without a descent (SPEC 03 §6.7, ADR-0054). A ZeroDB extension
+/// beyond heed.
+pub struct SortedWriter<'t, 'p, KC, DC> {
+    inner: zerodb::SortedWriter<'t, 'p>,
+    marker: PhantomData<(KC, DC)>,
+}
+
+impl<KC, DC> SortedWriter<'_, '_, KC, DC> {
+    /// Insert or replace `key`, as [`Database::put`] does.
+    ///
+    /// # Errors
+    ///
+    /// `Encoding`; `Mdb` (`BadValSize`/`MapFull`/`BadTxn`).
+    pub fn put<'a>(&mut self, key: &'a KC::EItem, data: &'a DC::EItem) -> Result<()>
+    where
+        KC: BytesEncode<'a>,
+        DC: BytesEncode<'a>,
+    {
+        let kb = KC::bytes_encode(key).map_err(Error::Encoding)?;
+        let vb = DC::bytes_encode(data).map_err(Error::Encoding)?;
+        self.inner.put(&kb, &vb).map_err(Into::into)
     }
 }
