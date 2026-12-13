@@ -308,7 +308,7 @@ also produces with `MDB_APPEND`.
   into an empty database), `put/sorted/beyond` (an ascending run past the last
   key of a populated tree), and `put/sorted/mixed` (runs that alternate between
   existing keys and the tail, to show the fallback costs nothing).
-  `ZERODB_BENCH_SEQUENTIAL_WRITES=1 ROUNDS=5 just bench-ab '^put/sorted/'`:
+  `ZERODB_BENCH_SEQUENTIAL_WRITES=1 CAND_ENV=ZERODB_BENCH_PUT_SORTED=1 ROUNDS=5 just bench-ab '^put/sorted/'`:
   LMDB is a loop of `MDB_APPEND` (or plain `mdb_put` for `mixed`), ZeroDB
   before is a loop of `APPEND` puts with the finger, ZeroDB after is
   `put_sorted`. The acceptance target: after ÷ before at or below 0.6 on

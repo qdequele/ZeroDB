@@ -771,6 +771,30 @@ impl<KC, DC, C, CDUP> Database<KC, DC, C, CDUP> {
     /// the transaction until dropped. A ZeroDB extension beyond heed (SPEC 03
     /// §6.7, ADR-0054).
     ///
+    /// The writer borrows the transaction: drop it (end its scope) before
+    /// using the transaction again or committing.
+    ///
+    /// ```
+    /// use heed::types::Bytes;
+    /// use heed::{Database, EnvOpenOptions};
+    ///
+    /// let dir = tempfile::tempdir()?;
+    /// // SAFETY: a fresh directory, written only by this process.
+    /// let env = unsafe { EnvOpenOptions::new().max_dbs(1).open(dir.path())? };
+    /// let mut wtxn = env.write_txn()?;
+    /// let db: Database<Bytes, Bytes> = env.create_database(&mut wtxn, Some("words"))?;
+    /// {
+    ///     let mut w = db.sorted_writer(&mut wtxn)?;
+    ///     w.put(b"apple", b"1")?; // past the last key: appended
+    ///     w.put(b"banana", b"2")?; // appended
+    ///     w.put(b"aardvark", b"0")?; // before the last key: an ordinary put
+    /// } // the writer ends here and releases the transaction
+    /// db.put_sorted(&mut wtxn, [(&b"cherry"[..], &b"3"[..])])?;
+    /// assert_eq!(db.len(&wtxn)?, 4);
+    /// wtxn.commit()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
     /// # Errors
     ///
     /// `Mdb(BadTxn)` on a poisoned transaction.

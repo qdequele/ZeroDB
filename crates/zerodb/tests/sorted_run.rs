@@ -142,7 +142,9 @@ fn runs_across_writers_and_txns() {
     let env = open(dir.path(), true);
     let main = env.main_database();
     let mut txn = env.write_txn().unwrap();
-    let named = env.create_database(&mut txn, Some(b"n")).unwrap();
+    // The catalog entry lives in the main tree; "a" sorts before every
+    // generated key, so the main database's runs append past it.
+    let named = env.create_database(&mut txn, Some(b"a")).unwrap();
     txn.commit().unwrap();
     let mut mm = BTreeMap::new();
     let mut mn = BTreeMap::new();

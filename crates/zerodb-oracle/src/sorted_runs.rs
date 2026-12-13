@@ -125,10 +125,13 @@ trait Side {
     fn committed(&self) -> Rows;
 }
 
+// In the three sides below `txn` is declared before `env`: fields drop in
+// declaration order, so an open transaction drops before its environment,
+// also when a failed assertion unwinds mid-transaction.
 struct Fork {
+    txn: Option<heed::RwTxn<'static>>,
     env: heed::Env<WithoutTls>,
     db: heed::Database<Bytes, Bytes>,
-    txn: Option<heed::RwTxn<'static>>,
 }
 
 impl Fork {
@@ -147,8 +150,8 @@ impl Fork {
 impl Side for Fork {
     fn begin(&mut self) {
         let txn = self.env.write_txn().expect("wtxn");
-        // SAFETY: the txn is dropped (committed or aborted) in `end`, before
-        // `self.env`, which outlives it as a field of the same struct.
+        // SAFETY: the txn is dropped in `end`, or on unwind before `self.env`,
+        // which is declared after it in the same struct.
         self.txn =
             Some(unsafe { std::mem::transmute::<heed::RwTxn<'_>, heed::RwTxn<'static>>(txn) });
     }
@@ -195,16 +198,17 @@ impl Side for Fork {
 }
 
 struct Native {
+    txn: Option<zerodb::RwTxn<'static>>,
     env: zerodb::Env,
     dir: std::path::PathBuf,
     psize: u32,
-    txn: Option<zerodb::RwTxn<'static>>,
 }
 
 impl Side for Native {
     fn begin(&mut self) {
         let txn = self.env.write_txn().expect("wtxn");
-        // SAFETY: the txn is dropped in `end`, before `self.env`.
+        // SAFETY: the txn is dropped in `end`, or on unwind before `self.env`,
+        // which is declared after it in the same struct.
         self.txn =
             Some(unsafe { std::mem::transmute::<zerodb::RwTxn<'_>, zerodb::RwTxn<'static>>(txn) });
     }
@@ -255,15 +259,16 @@ impl Side for Native {
 }
 
 struct Adapter {
+    txn: Option<heed_zerodb::RwTxn<'static>>,
     env: heed_zerodb::Env<heed_zerodb::WithoutTls>,
     db: heed_zerodb::Database<heed_zerodb::types::Bytes, heed_zerodb::types::Bytes>,
-    txn: Option<heed_zerodb::RwTxn<'static>>,
 }
 
 impl Side for Adapter {
     fn begin(&mut self) {
         let txn = self.env.write_txn().expect("wtxn");
-        // SAFETY: the txn is dropped in `end`, before `self.env`.
+        // SAFETY: the txn is dropped in `end`, or on unwind before `self.env`,
+        // which is declared after it in the same struct.
         self.txn = Some(unsafe {
             std::mem::transmute::<heed_zerodb::RwTxn<'_>, heed_zerodb::RwTxn<'static>>(txn)
         });
