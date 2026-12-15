@@ -197,7 +197,14 @@ fn map_pages(
         return Err(too_small);
     }
     // `avail * ps <= map.len() - base`, so neither overflows.
-    let bytes = map.get(base, avail as usize * ps).ok_or(too_small)?;
+    let len = avail as usize * ps;
+    // A region filled on demand lends only resident bytes (ADR-0052).
+    map.ensure_resident(base, len)
+        .map_err(|e| PageError::FetchFailed {
+            pgno,
+            kind: e.kind(),
+        })?;
+    let bytes = map.get(base, len).ok_or(too_small)?;
     #[cfg(zerodb_page_trace)]
     crate::page_trace::pages_read(map.as_ptr(), pgno, avail, psize);
     Ok(bytes)
