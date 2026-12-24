@@ -46,6 +46,7 @@ Approved or accepted, and in `main`.
 | 0047 | [What the environment does after a failed meta write or commit barrier](adr/0047-failed-meta-write-policy.md) | Accepted (Option A), implemented (#176) | Durability |
 | 0053 | [The sequential-writes finger serves any leaf, not only the rightmost one](adr/0053-leaf-finger.md) | Accepted (2026-12-10), implemented (#202, back-off #203); no regression on the quiet-machine put ladder | Write path, performance |
 | 0054 | [A sorted-run append path for puts past a tree's last key](adr/0054-sorted-run-append.md) | Accepted (2026-12-13, Option B), implemented; put path about 0.53× an `APPEND`-put loop, bench verdict pending a quiet machine | Write path, performance, beyond LMDB |
+| 0055 | [Packed overflow experiment](adr/0055-packed-overflow-experiment.md) | Approved for isolated tests only | File format |
 
 ## Shipped, approval not recorded
 

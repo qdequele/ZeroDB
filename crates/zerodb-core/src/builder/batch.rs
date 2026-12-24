@@ -6,8 +6,8 @@
 use super::{branch_group_bytes, plan_leaf_cell, set_pgno};
 use crate::page::geometry::{body_size, validate_page_size};
 use crate::page::{
-    even, write_overflow_head, BranchMut, DBRecord, LeafMut, MetaPage, PageError,
-    BRANCH_NODE_HEADER, FIRST_DATA_PGNO, FORMAT_VERSION, F_SUBDATA, MAGIC, MIN_KEYS_BRANCH,
+    even, write_run_start, BranchMut, DBRecord, LeafMut, MetaPage, PageError, BRANCH_NODE_HEADER,
+    FIRST_DATA_PGNO, FORMAT_VERSION, F_SUBDATA, MAGIC, MIN_KEYS_BRANCH,
 };
 
 /// One entry fed to the tree builder: `(key, value, leaf-node flags)`. The flags
@@ -75,7 +75,14 @@ impl PageStore {
         let ps = self.psize as usize;
         let base = pgno as usize * ps;
         let region = &mut self.buf[base..base + n as usize * ps];
-        let head_written = write_overflow_head(region, self.psize, pgno, txnid, n as u32, payload)?;
+        let head_written = write_run_start(
+            region,
+            self.psize,
+            pgno,
+            txnid,
+            payload.len() as u32,
+            payload,
+        )?;
         let rest = &payload[head_written..];
         region[ps..ps + rest.len()].copy_from_slice(rest);
         self.overflow_pages += n;

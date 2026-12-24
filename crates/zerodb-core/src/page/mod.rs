@@ -52,6 +52,7 @@ pub use meta::{
     meta_annex_cap, select as select_meta, DBRecord, MetaChoice, MetaPage, MetaValidity,
     DBRECORD_LEN,
 };
+pub(crate) use overflow::write_run_start;
 pub use overflow::{write_overflow_head, OverflowRef};
 pub(crate) use tree::{
     copy_tree_page, even, BIGDATA_VALUE_LEN, BRANCH_NODE_HEADER, LEAF_NODE_HEADER,
@@ -71,7 +72,12 @@ pub const MAGIC: [u8; 4] = *b"ZDB1";
 /// offset 168, `meta_crc` moved to 172 with split coverage, annex ids at 176.
 /// Version 3 (ADR-0037): 16-byte GC keys `BE(txnid) ‖ BE(seq)`, every GC
 /// record inline and at most [`geometry::gc_chunk_cap`] ids long.
-pub const FORMAT_VERSION: u32 = 3;
+/// The isolated ADR-0055 build uses a disjoint identifier ("P0Z!" on disk).
+pub const FORMAT_VERSION: u32 = if cfg!(zerodb_packed_overflow) {
+    u32::from_le_bytes(*b"P0Z!")
+} else {
+    3
+};
 
 /// Size of the common page header, in bytes.
 pub const HEADER_SIZE: usize = 32;

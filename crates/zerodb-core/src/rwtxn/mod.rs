@@ -63,14 +63,14 @@ use crate::error::{Error, MdbError, Result};
 use crate::handles::{HandleTable, TxnHandles};
 use crate::nested::{ChildCounter, NestedRoTxn};
 use crate::page::geometry::{
-    body_size, gc_chunk_cap, gc_key_decode, gc_key_encode, is_map_full, map_pages,
-    overflow_page_count, pil_decode, pil_encode_into, pil_size, value_is_inline, GcKey,
+    body_size, gc_chunk_cap, gc_key_decode, gc_key_encode, is_map_full, map_pages, pil_decode,
+    pil_encode_into, pil_size, run_pages as overflow_page_count, value_is_inline, GcKey,
 };
 use crate::page::{
-    write_overflow_head, BranchMut, BranchRef, DBRecord, LeafMut, LeafRef, LeafValue, MapPages,
+    write_run_start, BranchMut, BranchRef, DBRecord, LeafMut, LeafRef, LeafValue, MapPages,
     MetaPage, PageError, PageRef, PageType, DBRECORD_LEN, FILL_THRESHOLD_PERMILLE, FIRST_DATA_PGNO,
-    FORMAT_VERSION, F_SUBDATA, HEADER_SIZE, MAGIC, MAX_DATA_SIZE, MAX_DB_NAME, MAX_KEY_SIZE,
-    MIN_KEYS_BRANCH, MIN_KEYS_LEAF, PGNO_INVALID,
+    FORMAT_VERSION, F_SUBDATA, MAGIC, MAX_DATA_SIZE, MAX_DB_NAME, MAX_KEY_SIZE, MIN_KEYS_BRANCH,
+    MIN_KEYS_LEAF, PGNO_INVALID,
 };
 use crate::rotxn::{map_page_err, resolve_named_record, Database, DbSel, TxnRead};
 
@@ -150,6 +150,10 @@ fn recycle_vec<T>(v: &mut Vec<T>, cap: usize) {
 /// is a pointer to that preallocated `me_txn0`.
 #[derive(Default)]
 pub(crate) struct WriterCarry {
+    /// Never interpret an opaque payload as a stamped tree frame. If the
+    /// page is reused within this transaction, missing a cache hint is safe.
+    #[cfg(zerodb_packed_overflow)]
+    packed_heads: HashSet<u64, PgnoBuildHasher>,
     /// The dirty store's indexes and spare frames, between txns; `None`
     /// while a txn's [`DirtyStore`] holds them.
     dirty: Option<DirtyCarry>,
@@ -1059,6 +1063,13 @@ impl Drop for RwTxn<'_> {
             return;
         };
         work.dirty = Some(dirty);
+        #[cfg(zerodb_packed_overflow)]
+        {
+            work.packed_heads.clear();
+            if crate::dirty::index_oversized(work.packed_heads.capacity()) {
+                work.packed_heads.shrink_to(crate::dirty::CARRY_INDEX_CAP);
+            }
+        }
         work.reclaimed.clear();
         if crate::dirty::index_oversized(work.reclaimed.capacity()) {
             work.reclaimed.shrink_to(crate::dirty::CARRY_INDEX_CAP);

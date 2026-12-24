@@ -158,7 +158,8 @@ impl<'env> RwTxn<'env> {
         let (lpg, ki) = match loc {
             ReserveLoc::Big(head) => {
                 let frame = self.dirty.bytes_mut(head).expect("run frame present");
-                return Ok(&mut frame[HEADER_SIZE..HEADER_SIZE + len]);
+                let start = crate::page::geometry::run_offset(len as u64, self.psize);
+                return Ok(&mut frame[start..start + len]);
             }
             // The insert path proves the settled `(leaf, slot)` on every
             // no-split arm, so no second descent.
@@ -537,6 +538,12 @@ impl<'env> RwTxn<'env> {
             let dsize = val.len() as u32;
             let n = overflow_page_count(dsize as u64, psize);
             let head = self.allocate(n)?;
+            #[cfg(zerodb_packed_overflow)]
+            if !self.env.inner().file_trust().is_trusted()
+                && crate::page::geometry::run_offset(u64::from(dsize), psize) == 0
+            {
+                work_mut!(self).packed_heads.insert(head);
+            }
             let ps = psize as usize;
             let payload: &[u8] = match &val {
                 ValSrc::Val(v) => v,
@@ -544,7 +551,7 @@ impl<'env> RwTxn<'env> {
             };
             {
                 let run = self.dirty.insert_run_frame(head, n);
-                let written = write_overflow_head(run, psize, head, self.txnid, n as u32, payload)
+                let written = write_run_start(run, psize, head, self.txnid, dsize, payload)
                     .map_err(map_page_err)?;
                 if payload.len() > written {
                     let rest = &payload[written..];

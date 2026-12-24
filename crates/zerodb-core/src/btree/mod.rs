@@ -140,7 +140,7 @@ impl<'a> Source<'a> {
     }
 
     /// The bytes of the overflow run headed at `pgno` that hold a value of
-    /// `dsize` bytes: the `⌈(HEADER_SIZE + dsize) / psize⌉` pages from the
+    /// `dsize` bytes: the format-specific run of pages from the
     /// head, cut at the high-water, or the whole dirty frame. A run that
     /// would cross the high-water yields the pages below it, so the overflow
     /// decoder reports the short run as it did when map slices extended to
@@ -151,8 +151,7 @@ impl<'a> Source<'a> {
         pgno: u64,
         dsize: u32,
     ) -> Result<&'a [u8], PageError> {
-        let ps = u64::from(psize);
-        let n = (crate::page::HEADER_SIZE as u64 + u64::from(dsize)).div_ceil(ps);
+        let n = crate::page::geometry::run_pages(u64::from(dsize), psize);
         match self {
             Source::Map { map, last_pg } => map_pages(*map, psize, pgno, n, *last_pg),
             Source::Writer {
@@ -506,14 +505,13 @@ fn resolve_overflow<'a>(
     valid: Option<&ValidatedPages<'_>>,
 ) -> Result<&'a [u8], PageError> {
     let run = src.overflow_run(psize, head_pgno, dsize)?;
-    if valid.is_some_and(ValidatedPages::trusts_file) {
-        let end = crate::page::HEADER_SIZE + dsize as usize;
-        return run
-            .get(crate::page::HEADER_SIZE..end)
-            .ok_or(PageError::BufferTooSmall {
-                got: run.len(),
-                psize: end,
-            });
+    let offset = crate::page::geometry::run_offset(u64::from(dsize), psize);
+    if offset == 0 || valid.is_some_and(ValidatedPages::trusts_file) {
+        let end = offset + dsize as usize;
+        return run.get(offset..end).ok_or(PageError::BufferTooSmall {
+            got: run.len(),
+            psize: end,
+        });
     }
     OverflowRef::new(run, psize)?.payload(dsize)
 }

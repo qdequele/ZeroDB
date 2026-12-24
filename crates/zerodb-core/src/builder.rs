@@ -14,11 +14,12 @@
 //! The builder writes through a [`PageSink`] and has no I/O and no `unsafe`,
 //! so miri can run all of it.
 
-use crate::page::geometry::{body_size, overflow_page_count, validate_page_size, value_is_inline};
+use crate::page::geometry::{
+    body_size, run_pages as overflow_page_count, validate_page_size, value_is_inline,
+};
 use crate::page::{
-    even, write_overflow_head, BranchMut, DBRecord, LeafMut, MetaPage, PageError,
-    BIGDATA_VALUE_LEN, BRANCH_NODE_HEADER, FORMAT_VERSION, F_SUBDATA, LEAF_NODE_HEADER, MAGIC,
-    MIN_KEYS_BRANCH,
+    even, write_run_start, BranchMut, DBRecord, LeafMut, MetaPage, PageError, BIGDATA_VALUE_LEN,
+    BRANCH_NODE_HEADER, FORMAT_VERSION, F_SUBDATA, LEAF_NODE_HEADER, MAGIC, MIN_KEYS_BRANCH,
 };
 
 #[cfg(test)]
@@ -282,12 +283,12 @@ impl<'s, S: PageSink> TreeStream<'s, S> {
                 // Head page: header + first body bytes, from a scratch frame.
                 let ps = self.psize as usize;
                 self.ovf_scratch.fill(0);
-                let head_written = write_overflow_head(
+                let head_written = write_run_start(
                     &mut self.ovf_scratch,
                     self.psize,
                     opg,
                     self.txnid,
-                    n as u32,
+                    val.len() as u32,
                     val,
                 )?;
                 self.sink.emit(opg, &self.ovf_scratch)?;

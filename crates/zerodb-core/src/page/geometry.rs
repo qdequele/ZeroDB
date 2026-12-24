@@ -226,6 +226,25 @@ pub fn pil_decode(bytes: &[u8]) -> Option<Vec<u64>> {
     )
 }
 
+/// Logical payload offset in the active format (SPEC 02 §5). Only the
+/// last HEADER_SIZE lengths in each page interval can save a page.
+#[inline]
+pub(crate) fn run_offset(dsize: u64, psize: u32) -> usize {
+    if cfg!(zerodb_packed_overflow)
+        && dsize != 0
+        && (dsize.wrapping_neg() & (u64::from(psize) - 1)) < HEADER_SIZE as u64
+    {
+        0
+    } else {
+        HEADER_SIZE
+    }
+}
+
+#[inline]
+pub(crate) fn run_pages(dsize: u64, psize: u32) -> u64 {
+    (dsize + run_offset(dsize, psize) as u64).div_ceil(u64::from(psize))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +344,31 @@ mod tests {
             assert_eq!(gc_chunk_cap(psize), k);
             assert!(value_is_inline(GC_KEY_SIZE, pil_size(k) as u64, psize));
             assert!(!value_is_inline(GC_KEY_SIZE, pil_size(k + 1) as u64, psize));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn overflow_geometry_boundaries() {
+    for ps in [4096, 8192, 16384, 32768, 65536] {
+        for n in [1, 2, 4, 17] {
+            let end = n * u64::from(ps);
+            for size in end - 33..=end + 1 {
+                let v3 = overflow_page_count(size, ps);
+                let dense = size.div_ceil(u64::from(ps));
+                let pages = run_pages(size, ps);
+                assert_eq!(
+                    pages,
+                    if cfg!(zerodb_packed_overflow) {
+                        dense
+                    } else {
+                        v3
+                    }
+                );
+                assert_eq!(run_offset(size, ps) == 0, pages < v3);
+                assert!(pages * u64::from(ps) >= size + run_offset(size, ps) as u64);
+            }
         }
     }
 }

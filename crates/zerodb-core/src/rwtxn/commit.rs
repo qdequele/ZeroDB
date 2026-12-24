@@ -308,7 +308,7 @@ impl<'env> RwTxn<'env> {
         }
 
         // ----- C5a: seed the env-wide validated-pages cache (ADR-0018;
-        // SPEC 04 TXN-38). Every frame C2 wrote is engine-authored,
+        // SPEC 04 TXN-38). Every cacheable frame C2 wrote is engine-authored,
         // stamped with this txnid, and now final: C5 is
         // done, the commit can no longer fail, and txnid `N` is consumed
         // forever — so `(pgno, N)` names exactly these bytes for the env's
@@ -322,6 +322,10 @@ impl<'env> RwTxn<'env> {
         if !inner.file_trust().is_trusted() {
             let cache = inner.stamp_cache();
             for &pgno in &pgnos {
+                #[cfg(zerodb_packed_overflow)]
+                if work!(self).packed_heads.contains(&pgno) {
+                    continue;
+                }
                 let bytes = self.dirty.bytes(pgno).expect("pgno has a frame");
                 debug_assert_eq!(
                     crate::page::read_page_txnid(bytes),

@@ -545,6 +545,21 @@ changes the size frees the old run (to the GC DB, SPEC 05) and allocates a new
 one. Allocation of a run requires `N` *contiguous* free pages, else the run is
 allocated fresh from end-of-file (SPEC 03 §overflow, SPEC 05 for reuse policy).
 
+**Isolated ADR-0055 experiment.** Only a build compiled with
+`RUSTFLAGS="--cfg zerodb_packed_overflow"` uses format bytes `50 30 5a 21`
+at offset 36 in each meta slot, covered by the usual CRC. A default build
+opens v3 only. The experimental build opens its own format only. Use fresh,
+disposable files and never run an upgrade into this format.
+
+For nonzero overflow lengths where `ceil(dsize/psize)` is one less than
+`ceil((32+dsize)/psize)`, the leaf's existing head pgno and logical size
+describe a contiguous payload starting at byte zero, occupying the smaller
+number of pages. There is no head stamp or type in those pages. The rule is
+deterministic for every supported page size. All other lengths retain the
+header. Reserved writes use the requested size before any bytes are filled.
+Insert, compact copy, lookup, replacement, range deletion and tree drop
+derive the same extent from this rule. The free DB remains inline.
+
 ### §5.1 — Worked example: overflow head (psize 4096, value length 5000)
 
 `N = ceil((32 + 5000) / 4096) = ceil(5032/4096) = 2`. Run occupies pgno 8 and 9.

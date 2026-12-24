@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::cmp::Comparator;
-use crate::page::geometry::{gc_chunk_cap, gc_key_decode, overflow_page_count, pil_decode, GcKey};
+use crate::page::geometry::{
+    gc_chunk_cap, gc_key_decode, pil_decode, run_pages as overflow_page_count, GcKey,
+};
 use crate::page::{
     select_meta, DBRecord, LeafValue, MapPages, MetaPage, OverflowRef, PageRef, PageType,
     DBRECORD_LEN, FIRST_DATA_PGNO, F_SUBDATA, MAX_DB_NAME, MAX_KEY_SIZE, MIN_KEYS_BRANCH,
@@ -521,6 +523,15 @@ impl<'s, 'a> Checker<'s, 'a> {
             self.fail("INV-11", format!("overflow head {head} beyond the file"));
             return;
         };
+        // The leaf is the only descriptor for a packed extent. Its full
+        // range must still be present, uniquely owned and below high-water.
+        if crate::page::geometry::run_offset(u64::from(dsize), self.psize) == 0 {
+            if run.len() < dsize as usize {
+                self.fail("INV-11", format!("short packed run at {head}"));
+            }
+            stats.overflow_pages += expect;
+            return;
+        }
         match OverflowRef::new(run, self.psize) {
             Ok(ovf) => {
                 if u64::from(ovf.ovf_pages()) != expect {

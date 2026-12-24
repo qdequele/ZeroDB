@@ -154,3 +154,23 @@ pub fn write_overflow_head(
     buf[HEADER_SIZE..HEADER_SIZE + n].copy_from_slice(&payload[..n]);
     Ok(n)
 }
+
+/// Populate the first page of a run. A reservation supplies an empty
+/// payload, so only the logical length selects the layout.
+pub(crate) fn write_run_start(
+    buf: &mut [u8],
+    psize: u32,
+    pgno: u64,
+    txnid: u64,
+    dsize: u32,
+    payload: &[u8],
+) -> Result<usize, PageError> {
+    let len = u64::from(dsize);
+    if super::geometry::run_offset(len, psize) == 0 {
+        let take = payload.len().min(psize as usize);
+        buf[..take].copy_from_slice(&payload[..take]);
+        return Ok(take);
+    }
+    let pages = super::geometry::run_pages(len, psize);
+    write_overflow_head(buf, psize, pgno, txnid, pages as u32, payload)
+}

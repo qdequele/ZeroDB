@@ -148,6 +148,23 @@ impl Run {
             .copy_to_file(&out, CompactionOption::Enabled)
             .expect("compacting copy");
         let copied = std::fs::read(&out).expect("read copy");
+        // These workloads contain no packed lengths. Validate the experimental
+        // identifier and its CRC independently, then compare every byte of
+        // the v3-equivalent image against the original golden digests.
+        #[cfg(zerodb_packed_overflow)]
+        let copied = {
+            use zerodb_core::page::crc32c;
+            let mut image = copied;
+            for meta in image.chunks_exact_mut(self.psize as usize).take(2) {
+                assert_eq!(&meta[36..40], b"P0Z!");
+                assert_eq!(&meta[168..172], &[0; 4]);
+                assert_eq!(&meta[172..176], &crc32c(&meta[..172]).to_le_bytes());
+                meta[36..40].copy_from_slice(&3u32.to_le_bytes());
+                let crc = crc32c(&meta[..172]);
+                meta[172..176].copy_from_slice(&crc.to_le_bytes());
+            }
+            image
+        };
         self.digest.field(&copied);
         self.digest.0
     }
