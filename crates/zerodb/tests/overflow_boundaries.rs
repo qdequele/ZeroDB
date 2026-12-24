@@ -98,7 +98,12 @@ fn packed_bytes_do_not_seed_the_page_cache() {
         db.put(&mut w, b"k", &data).unwrap();
         w.commit().unwrap();
         let image = std::fs::read(dir.path().join(DATA_FILE_NAME)).unwrap();
-        let page = image.chunks_exact(4096).position(|p| p == data).unwrap() as u64;
+        let page = image
+            .as_chunks::<4096>()
+            .0
+            .iter()
+            .position(|p| p.as_slice() == data.as_slice())
+            .unwrap() as u64;
         assert!(!env.stamp_cache_has(page, false, 1));
         assert!(!env.stamp_cache_has(page, true, 1));
         let r = env.read_txn().unwrap();

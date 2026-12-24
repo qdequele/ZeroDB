@@ -8,6 +8,11 @@ the release workflow publishes the section matching the tag as the GitHub releas
 
 ### Added
 
+- **Experimental packed overflow** (ADR-0055). A separate benchmark build
+  can omit an overflow header when it saves a page. Its files are disposable,
+  incompatible with v3 and lack independent validation of packed heads.
+  Default builds still use format v3.
+
 - **Sorted-run append** (ADR-0054; LMDB has no such call).
   `Database::put_sorted(txn, entries)` and `Database::sorted_writer(txn)`,
   native, typed and through the heed adapter, put a run of entries with the

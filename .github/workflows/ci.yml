@@ -70,6 +70,13 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Check experimental overflow format on disposable files
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          RUSTFLAGS: --cfg zerodb_packed_overflow
+          RUSTDOCFLAGS: --cfg zerodb_packed_overflow
+          CARGO_TARGET_DIR: target/packed-overflow
+        run: cargo test -p zerodb-core -p zerodb --lib --test overflow_boundaries --test spec02_format --test rebalance_logical_image --test page_version_identity --test sorted_run
       # The API of Meilisearch's heed fork (ADR-0027): not additive, so it is
       # built and tested on its own, never with the rest of the workspace.
       - run: cargo clippy -p heed --all-targets --features unique-txns -- -D warnings
