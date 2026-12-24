@@ -20,4 +20,4 @@ libc.workspace = true
 
 [lints.rust]
 # Set by `just page-trace` and by builds that measure page accesses.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(zerodb_page_trace)", "cfg(zerodb_packed_overflow)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(zerodb_page_trace)"] }

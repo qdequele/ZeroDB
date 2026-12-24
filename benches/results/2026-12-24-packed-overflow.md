@@ -1,10 +1,9 @@
 # Packed overflow on 100 GiB of values
 
-ADR-0055 is a disposable-file experiment. Build with
-`RUSTFLAGS="--cfg zerodb_packed_overflow"` in a separate target directory.
-Use a fresh environment. Never share it with a normal build or use it for
-upgrades. A packed extent has no independent type, transaction stamp or page
-count. v3 remains the default.
+The benchmark used the experimental identifier predating ADR-0055
+amendment 1. Its layout is now the default in format 4. The prototype
+files are incompatible with v4. The upgrade command upgrades v2 or v3
+offline. No run used an existing user database.
 
 ## Direct engine workload
 
@@ -44,3 +43,23 @@ Apple silicon, macOS, three interleaved rounds of
 experimental cfg. The LMDB control drifted beyond the 3% limit on both
 rungs. The local timing comparison is invalid. No extrapolation to full
 search indexing, production key sizes or in-cache read speed is warranted.
+
+
+## Same-device reads
+
+The same c6id.2xlarge ran four pairs with v3 first in rounds 1 and 4.
+Each engine started each round from a cache purge and immediately repeated
+its 200,000 keys. Both full scans ran once after a purge, packed first.
+Every returned value was verified.
+
+| Metric | v3 | Packed |
+|---|---:|---:|
+| Sequential verification (s) | 212.486 | 169.615 |
+| Cold random verification (s) | 56.704 | 55.139 |
+| Cold p50 / p95 / p99 (µs) | 260.019 / 521.795 / 540.344 | 257.706 / 521.803 / 541.462 |
+| Repeat random verification (s) | 48.430 | 46.076 |
+| Repeat p50 / p95 / p99 (µs) | 253.637 / 347.837 / 528.113 | 249.595 / 292.236 / 526.986 |
+
+Random metrics are medians over four rounds. Total durations fell in all
+eight random passes. Repeat p95 increased by 24.9% in round 1 and fell in
+the other three. This does not establish latency equivalence.

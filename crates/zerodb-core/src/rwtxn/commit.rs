@@ -322,7 +322,6 @@ impl<'env> RwTxn<'env> {
         if !inner.file_trust().is_trusted() {
             let cache = inner.stamp_cache();
             for &pgno in &pgnos {
-                #[cfg(zerodb_packed_overflow)]
                 if work!(self).packed_heads.contains(&pgno) {
                     continue;
                 }

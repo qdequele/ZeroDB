@@ -1,6 +1,7 @@
 //! Overflow pages and value chains (SPEC 02 §5).
 //!
-//! A large value is stored on a contiguous run of `N` pages. The **head** page
+//! Packed runs start at byte zero. The leaf supplies their address and length.
+//! For all other runs of `N` contiguous pages, the **head** page
 //! (lowest pgno of the run) carries the common header with `flags = P_OVERFLOW`
 //! and `ovf_pages = N` in its variant tail (offset 24, u32). Interior pages have
 //! **no** header — they are pure payload. The value bytes begin at the head

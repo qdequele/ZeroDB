@@ -715,7 +715,7 @@ dirty-page store must be built so it is.
   `FileTrust` policy skips the cell walk for map pages: on a memo miss they
   take the O(1) header checks dirty frames take (page type, reserved fields,
   free-space bounds); a branch then enters the memo, a leaf does not (ADR-0014
-  amendment 2026-10-19: a scan views each leaf once). In ADR-0055 builds, packed extents are bounded raw bytes under both
+  amendment 2026-10-19: a scan views each leaf once). In format 4, packed extents are bounded raw bytes under both
   policies. A validating writer records their allocated heads until the
   transaction ends. C5a skips those page numbers even after reuse, preventing
   payload bytes from being interpreted as cache stamps. The high-water bound above and the free-list id checks

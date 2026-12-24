@@ -504,6 +504,13 @@ fn resolve_overflow<'a>(
     dsize: u32,
     valid: Option<&ValidatedPages<'_>>,
 ) -> Result<&'a [u8], PageError> {
+    // Packed bytes have no type field to distinguish them from a meta slot.
+    if head_pgno < crate::page::FIRST_DATA_PGNO {
+        return Err(PageError::WrongPageType {
+            expected: crate::page::PageType::Overflow,
+            found: crate::page::PageType::Meta,
+        });
+    }
     let run = src.overflow_run(psize, head_pgno, dsize)?;
     let offset = crate::page::geometry::run_offset(u64::from(dsize), psize);
     if offset == 0 || valid.is_some_and(ValidatedPages::trusts_file) {
@@ -1807,6 +1814,22 @@ mod tests {
         let mut rev = entries.clone();
         rev.reverse();
         assert_eq!(collect_rev(&t), rev);
+    }
+
+    #[test]
+    fn packed_extent_must_be_inside_the_data_region() {
+        let image = vec![0u8; 3 * PS as usize];
+        for pgno in [0, 1] {
+            assert!(matches!(
+                super::resolve_overflow(src(&image), PS, pgno, PS, None),
+                Err(PageError::WrongPageType {
+                    found: crate::page::PageType::Meta,
+                    ..
+                })
+            ));
+        }
+        assert!(super::resolve_overflow(src(&image), PS, 2, PS, None).is_ok());
+        assert!(super::resolve_overflow(src(&image), PS, 2, 2 * PS, None).is_err());
     }
 
     #[test]

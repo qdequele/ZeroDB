@@ -18,8 +18,8 @@ in `lmdb-master-sys 0.2.6` under heed 0.22.1.
 
 | | LMDB | ZeroDB | Why, and where it is specified |
 |---|---|---|---|
-| File format | LMDB's format. | Its own format (magic `ZDB1`, format version 3). Neither engine opens the other's files; migration is a logical dump and load. | Compatibility is at heed's API, not at the file. [SPEC 02](SPEC/02-pages.md), ADR-0002, [D-002](LMDB-COMPATIBILITY.md#d-002) |
-| Page header | 16 bytes. | 32 bytes: LMDB's fields plus the id of the transaction that last wrote the page, and reserved fields. Each page holds slightly fewer entries, so files are somewhat larger. | The transaction id keys the validated-pages cache (ADR-0018). Shrinking the header is an open question (ADR-0020). [SPEC 02 §2](SPEC/02-pages.md) |
+| File format | LMDB's format. | Its own format (magic `ZDB1`, format version 4). Neither engine opens the other's files; migration is a logical dump and load. | Compatibility is at heed's API, not at the file. [SPEC 02](SPEC/02-pages.md), ADR-0002, [D-002](LMDB-COMPATIBILITY.md#d-002) |
+| Page header | 16 bytes. | 32 bytes: LMDB's fields plus the id of the transaction that last wrote the page, and reserved fields. Packed overflow runs omit the header (ADR-0055). | The transaction id keys the validated-pages cache (ADR-0018). Shrinking the header is an open question (ADR-0020). [SPEC 02 §2](SPEC/02-pages.md) |
 | Checksums | None. | A CRC32C on each meta page, checked at open. **Data pages are not checksummed.** The page header reserves a 4-byte checksum field that is always written as zero and never read. | The meta checksum lets recovery reject a torn meta write. It detects accidents, not tampering. [SPEC 02 §2–§3](SPEC/02-pages.md), [SPEC 06](SPEC/06-recovery.md), ADR-0002 |
 | Page validation | None: a corrupt page is undefined behavior. | The same by default: page contents are trusted, and `open` is `unsafe`. Page numbers are still bounds-checked, so a read never leaves the map. `FileTrust::VALIDATE` is an opt-in that checks every page before use and returns a typed error. | Matching LMDB by default (ADR-0034); validation for files of uncertain origin (ADR-0014). [D-019](LMDB-COMPATIBILITY.md#d-019) |
 | Page size | The OS page size. | A power of two from 4 KiB to 64 KiB, chosen at creation and independent of the OS page size. The heed adapter defaults to the OS page size (capped at 64 KiB), the native API to 4 KiB. | ARM distributions often use 64 KiB OS pages; the database page size is a separate setting. [SPEC 02 §0](SPEC/02-pages.md) |
@@ -73,7 +73,7 @@ array of fixed-size pages. The page size is a power of two from 4 KiB to
 64 KiB, chosen at creation and independent of the OS page size
 ([SPEC 02](SPEC/02-pages.md)).
 
-Every page starts with a 32-byte header: its own page number, the id of the
+Except for raw overflow payloads, pages start with a 32-byte header carrying its own page number, the id of the
 transaction that last wrote it, and its kind. The kinds are:
 
 - **Meta pages (pages 0 and 1).** Each holds the root and statistics of two
@@ -86,6 +86,9 @@ transaction that last wrote it, and its kind. The kinds are:
   bottom. Branch cells hold a key and a child page number; leaf cells hold a
   key and either the value or a pointer to an overflow run.
 - **Overflow runs** of contiguous pages hold values too large for a leaf.
+  If a 32-byte header would add one page, the value starts at byte zero
+  and the leaf is the only descriptor. The checker verifies extent bounds
+  and ownership but has no independent run stamp to verify.
 
 Keys are at most 511 bytes. All integers are little-endian and read at
 explicit offsets, never by casting structs over the map.

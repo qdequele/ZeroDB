@@ -548,7 +548,7 @@ impl<'env> RwTxn<'env> {
             .map_err(map_page_err)?;
         for i in 0..leaf.num_keys() {
             if let LeafValue::Overflow { head_pgno, dsize } = leaf.value(i) {
-                runs.push((head_pgno, overflow_page_count(dsize as u64, self.psize)));
+                runs.push((head_pgno, run_pages(dsize as u64, self.psize)));
             }
         }
         pages.push(pgno);

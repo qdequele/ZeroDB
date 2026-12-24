@@ -35,7 +35,6 @@ zerodb-io = { path = "../zerodb-io", features = ["test-backing"] }
 # page accesses.
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(loom)",
-    "cfg(zerodb_packed_overflow)",
     "cfg(zerodb_page_trace)",
     'cfg(zerodb_save_draw_rounds, values("0", "1"))',
 ] }

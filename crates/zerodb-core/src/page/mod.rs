@@ -72,12 +72,8 @@ pub const MAGIC: [u8; 4] = *b"ZDB1";
 /// offset 168, `meta_crc` moved to 172 with split coverage, annex ids at 176.
 /// Version 3 (ADR-0037): 16-byte GC keys `BE(txnid) ‖ BE(seq)`, every GC
 /// record inline and at most [`geometry::gc_chunk_cap`] ids long.
-/// The isolated ADR-0055 build uses a disjoint identifier ("P0Z!" on disk).
-pub const FORMAT_VERSION: u32 = if cfg!(zerodb_packed_overflow) {
-    u32::from_le_bytes(*b"P0Z!")
-} else {
-    3
-};
+/// Version 4 (ADR-0055) drops the overflow header when it costs a page.
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Size of the common page header, in bytes.
 pub const HEADER_SIZE: usize = 32;

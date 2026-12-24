@@ -53,9 +53,8 @@ only while it holds the lock file exclusively, so no process can open the
 environment during the walk.
 
 **`upgrade <old-env-dir> <new-env-dir> [--page-size N] [--map-size BYTES]`**
-copies an environment in on-disk format 2, the format of the 0.2.0 release,
-into a fresh environment in the current format. The current engine refuses a
-format 2 file at open, and this is the one command that moves it forward:
+copies a format 2 or 3 environment into a fresh format 4 environment.
+Close all processes using the old directory before running the command.
 
 ```sh
 zerodb-tools upgrade /srv/app/env /srv/app/env.new
@@ -68,12 +67,11 @@ holds data or that another process has open, checks every database's entry
 count against the source, and runs `check` on the result. It never writes the
 old environment: once it succeeds, replace the old directory with the new one.
 
-Close every process that has the old environment open first. A format 2
-environment has no lock file, so `upgrade` cannot see another process, but it
-detects a commit made while it was reading and fails rather than copy a mixed
-state. If it fails after creating the destination, delete the destination
-and run it again. `dump` also reads format 2 files, so a dump of an
-environment made before or after the upgrade is the same.
+The offline reader takes no lock and checks for concurrent commits.
+If it detects a commit, discard the incomplete destination and retry
+with the source closed. Keep the old directory for rollback. Compare
+logical dumps before switching. Both `dump` and `upgrade` support formats
+2 and 3. The disposable experimental format is unsupported.
 
 Format 1 files were never released and are not read; a file of a version
 newer than the tools' is refused. `zerodb-tools --version` prints the format

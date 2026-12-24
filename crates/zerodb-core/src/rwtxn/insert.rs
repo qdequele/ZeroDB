@@ -447,7 +447,7 @@ impl<'env> RwTxn<'env> {
         // Different size/shape: delete the old node (freeing an old overflow
         // run, §8) and insert the new one at the same slot (§6.1).
         if let Ok((head, dsize)) = old_big {
-            let n = overflow_page_count(dsize as u64, self.psize);
+            let n = run_pages(dsize as u64, self.psize);
             self.free_run(head, n);
             sat_sub(&mut self.record_mut(tree).overflow_pages, n);
         }
@@ -536,9 +536,8 @@ impl<'env> RwTxn<'env> {
             // (TXN-41), or the map region at `head` under in-place WRITE_MAP
             // (ADR-0021 — the payload is written once, at its final offset).
             let dsize = val.len() as u32;
-            let n = overflow_page_count(dsize as u64, psize);
+            let n = run_pages(dsize as u64, psize);
             let head = self.allocate(n)?;
-            #[cfg(zerodb_packed_overflow)]
             if !self.env.inner().file_trust().is_trusted()
                 && crate::page::geometry::run_offset(u64::from(dsize), psize) == 0
             {

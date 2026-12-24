@@ -73,7 +73,7 @@ LMDB struct is transliterated.
 | Name | Value | Meaning |
 |------|-------|---------|
 | `MAGIC` | bytes `5A 44 42 31` (ASCII `"ZDB1"`) | 4-byte file identifier, stored as a byte array (endianness-free). |
-| `FORMAT_VERSION` | `3` (`u32`) | On-disk format version. Bumped only on an incompatible change (ADR-0002 §D8). Version 2 (ADR-0022) adds the meta free-list annex: `fl_count` at offset 168, `meta_crc` moved to 172 with split coverage, annex ids at 176 (§3/§3.3). Version 3 (ADR-0037) makes the GC key 16 bytes, `BE(txnid) ‖ BE(seq)`, and bounds every GC value so it is always inline (§7). A file of an earlier version is refused at open (§3.2 step 2) and never converted in place; migration is logical. `zerodb-tools upgrade` reads a version 2 file and writes a fresh version 3 environment, and `zerodb-tools dump` reads version 2 too (ADR-0045 draft): they run §3.2's slot predicate with version 2 (`MetaPage::validate_version`), since the meta layout is the same in versions 2 and 3, and read only the main and named databases, whose pages did not change. Version 1 was never released and is not read. |
+| `FORMAT_VERSION` | `4` (`u32`) | On-disk format version. Bumped only on an incompatible change (ADR-0002 §D8). Version 2 (ADR-0022) adds the meta free-list annex: `fl_count` at offset 168, `meta_crc` moved to 172 with split coverage, annex ids at 176 (§3/§3.3). Version 3 (ADR-0037) makes the GC key 16 bytes, `BE(txnid) ‖ BE(seq)`, and bounds every GC value so it is always inline (§7). Version 4 (ADR-0055) packs selected overflow values (§5). The engine refuses earlier versions at open (§3.2 step 2). The tools read version 2 and 3 user trees with the headered overflow codec for `dump` and offline `upgrade` into a fresh v4 destination. Both meta slots must identify the same version. Version 1 was never released and is not read. |
 | `HEADER_SIZE` | `32` | Size of the common page header, bytes. |
 | `PGNO_INVALID` | `0xFFFF_FFFF_FFFF_FFFF` | Sentinel "no page". |
 | `META_A_PGNO` / `META_B_PGNO` | `0` / `1` | The two fixed meta-page slots. |
@@ -357,7 +357,7 @@ off 18  : 00 00                     reserved0
 off 20  : 00 00 00 00               checksum (data-page CRC; unused, 0)
 off 24  : 00 00 00 00 00 00 00 00   reserved (meta variant tail)
 off 32  : 5A 44 42 31               magic "ZDB1"
-off 36  : 03 00 00 00               format_version = 3
+off 36  : 04 00 00 00               format_version = 4
 off 40  : 00 10 00 00               page_size = 4096 (0x1000)
 off 44  : 00 00 00 00               env_flags = 0
 off 48  : 00 00 10 00 00 00 00 00   map_size = 1 MiB (0x100000)
@@ -524,7 +524,7 @@ off 4085: 00                        even-pad
 ## §5 — Overflow pages and value chains
 
 A value that fails the inline rule (§4.2) is stored on a **contiguous run** of
-`N` pages. The **head** page (lowest pgno of the run) carries the common header
+`N` pages. Except for packed runs defined below, the **head** page (lowest pgno of the run) carries the common header
 with `flags = P_OVERFLOW`, its own `pgno`, the writer `txnid`, and
 `ovf_pages = N` in the variant tail. The value bytes occupy the run *densely*:
 they begin at the head page's body (absolute offset `HEADER_SIZE` within the
@@ -545,13 +545,7 @@ changes the size frees the old run (to the GC DB, SPEC 05) and allocates a new
 one. Allocation of a run requires `N` *contiguous* free pages, else the run is
 allocated fresh from end-of-file (SPEC 03 §overflow, SPEC 05 for reuse policy).
 
-**Isolated ADR-0055 experiment.** Only a build compiled with
-`RUSTFLAGS="--cfg zerodb_packed_overflow"` uses format bytes `50 30 5a 21`
-at offset 36 in each meta slot, covered by the usual CRC. A default build
-opens v3 only. The experimental build opens its own format only. Use fresh,
-disposable files and never run an upgrade into this format.
-
-For nonzero overflow lengths where `ceil(dsize/psize)` is one less than
+**Packed runs (format 4, ADR-0055).** For nonzero overflow lengths where `ceil(dsize/psize)` is one less than
 `ceil((32+dsize)/psize)`, the leaf's existing head pgno and logical size
 describe a contiguous payload starting at byte zero, occupying the smaller
 number of pages. There is no head stamp or type in those pages. The rule is

@@ -1,0 +1,11 @@
+use zerodb::EnvOpenOptions;
+fn main() {
+    // SAFETY: fresh fixture directory owned by this program.
+    let env = unsafe { EnvOpenOptions::new().map_size(64<<20).page_size(4096).open("db") }.unwrap();
+    let mut w = env.write_txn().unwrap();
+    let db = env.main_database();
+    db.put(&mut w,b"inline",b"v3").unwrap();
+    db.put(&mut w,b"packed",&vec![0xab;16384]).unwrap();
+    db.put(&mut w,b"regular",&vec![0xcd;4097]).unwrap();
+    w.commit().unwrap();
+}

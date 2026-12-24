@@ -1209,7 +1209,7 @@ fn check_delete_range_case(
     let want_ovf: u64 = model
         .iter()
         .filter(|(k, v)| !value_is_inline(k.len(), v.len() as u64, PS))
-        .map(|(_, v)| overflow_page_count(v.len() as u64, PS))
+        .map(|(_, v)| run_pages(v.len() as u64, PS))
         .sum();
     assert_eq!(
         db.stat(&txn).unwrap().overflow_pages,

@@ -115,7 +115,7 @@ impl<'env> RwTxn<'env> {
             big
         };
         if let Some((head, dsize)) = big {
-            let n = overflow_page_count(dsize as u64, self.psize);
+            let n = run_pages(dsize as u64, self.psize);
             self.free_run(head, n);
             sat_sub(&mut self.record_mut(tree).overflow_pages, n);
         }
@@ -196,7 +196,7 @@ impl<'env> RwTxn<'env> {
                     break;
                 }
                 if let LeafValue::Overflow { head_pgno, dsize } = leaf.value(end) {
-                    bigs.push((head_pgno, overflow_page_count(dsize as u64, self.psize)));
+                    bigs.push((head_pgno, run_pages(dsize as u64, self.psize)));
                 }
                 end += 1;
             }

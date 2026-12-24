@@ -64,7 +64,7 @@ use crate::handles::{HandleTable, TxnHandles};
 use crate::nested::{ChildCounter, NestedRoTxn};
 use crate::page::geometry::{
     body_size, gc_chunk_cap, gc_key_decode, gc_key_encode, is_map_full, map_pages, pil_decode,
-    pil_encode_into, pil_size, run_pages as overflow_page_count, value_is_inline, GcKey,
+    pil_encode_into, pil_size, run_pages, value_is_inline, GcKey,
 };
 use crate::page::{
     write_run_start, BranchMut, BranchRef, DBRecord, LeafMut, LeafRef, LeafValue, MapPages,
@@ -152,7 +152,6 @@ fn recycle_vec<T>(v: &mut Vec<T>, cap: usize) {
 pub(crate) struct WriterCarry {
     /// Never interpret an opaque payload as a stamped tree frame. If the
     /// page is reused within this transaction, missing a cache hint is safe.
-    #[cfg(zerodb_packed_overflow)]
     packed_heads: HashSet<u64, PgnoBuildHasher>,
     /// The dirty store's indexes and spare frames, between txns; `None`
     /// while a txn's [`DirtyStore`] holds them.
@@ -1063,7 +1062,6 @@ impl Drop for RwTxn<'_> {
             return;
         };
         work.dirty = Some(dirty);
-        #[cfg(zerodb_packed_overflow)]
         {
             work.packed_heads.clear();
             if crate::dirty::index_oversized(work.packed_heads.capacity()) {

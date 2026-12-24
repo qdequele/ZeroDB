@@ -27,9 +27,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::cmp::Comparator;
-use crate::page::geometry::{
-    gc_chunk_cap, gc_key_decode, pil_decode, run_pages as overflow_page_count, GcKey,
-};
+use crate::page::geometry::{gc_chunk_cap, gc_key_decode, pil_decode, run_pages, GcKey};
 use crate::page::{
     select_meta, DBRecord, LeafValue, MapPages, MetaPage, OverflowRef, PageRef, PageType,
     DBRECORD_LEN, FIRST_DATA_PGNO, F_SUBDATA, MAX_DB_NAME, MAX_KEY_SIZE, MIN_KEYS_BRANCH,
@@ -498,7 +496,7 @@ impl<'s, 'a> Checker<'s, 'a> {
 
     /// INV-11: overflow head + run integrity.
     fn check_overflow(&mut self, leaf: u64, head: u64, dsize: u32, stats: &mut WalkStats) {
-        let expect = overflow_page_count(dsize as u64, self.psize);
+        let expect = run_pages(dsize as u64, self.psize);
         // Checked: `head + expect - 1` on hostile values must not wrap.
         let run_end = expect
             .checked_sub(1)
@@ -683,7 +681,7 @@ impl<'s, 'a> Checker<'s, 'a> {
         let base = pgno
             .checked_mul(ps as u64)
             .and_then(|b| usize::try_from(b).ok())?;
-        let need = overflow_page_count(u64::from(dsize), self.psize);
+        let need = run_pages(u64::from(dsize), self.psize);
         let avail = (self.bytes.len().checked_sub(base)? / ps) as u64;
         let n = usize::try_from(need.min(avail)).ok()?;
         if n == 0 {

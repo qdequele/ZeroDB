@@ -77,7 +77,6 @@ fn overflow_boundaries() {
 
 /// Opaque bytes may imitate a stamped leaf. Publishing them as validated
 /// could let a subsequent tree lookup bypass structural checks.
-#[cfg(zerodb_packed_overflow)]
 #[test]
 fn packed_bytes_do_not_seed_the_page_cache() {
     use zerodb::EnvFlags;

@@ -3,8 +3,8 @@
 //!
 //! The engine opens only files of [`FORMAT_VERSION`] and refuses every other
 //! version at open (SPEC 02 §3.2 rule 2). This module is the tools' own
-//! read-only reader for [`LEGACY_FORMAT_VERSION`], the format of the 0.2.0
-//! release. It is not a second engine: it never writes, never reads the free
+//! read-only reader for formats 2 and 3. Both retain overflow headers.
+//! The reader never writes, never reads the free
 //! (GC) database, and reads each page with `pread`, validating it as the
 //! engine does under `FileTrust::VALIDATE`.
 //!
@@ -16,7 +16,7 @@
 //! same in both. A logical dump reads only the main database and the named
 //! databases, so it reads nothing whose layout changed.
 //!
-//! A format 2 environment comes from a release without a lock file, so no
+//! Both versions are read offline without taking a lock, so no
 //! reader slot can protect the pages being read. The reader takes the newest
 //! valid meta, walks its trees, and then reads the metas again: the walk is a
 //! consistent snapshot if no transaction committed meanwhile, since a writer
@@ -45,8 +45,9 @@ use crate::naming;
 /// The older on-disk format version this module reads: the format of the
 /// 0.2.0 release (ADR-0022).
 pub const LEGACY_FORMAT_VERSION: u32 = 2;
+const LAST_HEADERED_FORMAT: u32 = 3;
 
-/// A read-only format 2 data file, pinned to one committed meta.
+/// A read-only format 2 or 3 data file, pinned to one committed meta.
 pub struct LegacyEnv {
     file: File,
     path: PathBuf,
@@ -68,7 +69,7 @@ impl LegacyEnv {
     /// # Errors
     ///
     /// The file is not a ZeroDB file, is of another format version than
-    /// [`LEGACY_FORMAT_VERSION`], has no valid meta slot, or a read fails.
+    /// 2 or 3, has no valid meta slot, or a read fails.
     pub fn open(data: &Path) -> Result<LegacyEnv, BoxErr> {
         let file = File::open(data)?;
         let psize = zerodb_io::probe_page_size(&file)?
@@ -262,15 +263,23 @@ impl LegacyEnv {
     }
 }
 
-/// The newest valid meta slot of the format 2 file `file` (SPEC 02 §3.2):
+/// The newest valid meta slot of the format 2 or 3 file `file` (SPEC 02 §3.2):
 /// a slot with another magic, version or page size makes the file invalid; a
 /// torn slot is discarded.
 fn newest_meta(file: &File, path: &Path, psize: u32) -> Result<MetaPage, BoxErr> {
+    // A single version for both slots. Accepting each independently could
+    // splice snapshots from incompatible formats.
+    let mut version = LEGACY_FORMAT_VERSION;
     let mut newest: Option<MetaPage> = None;
     for slot in 0..2u64 {
         let mut buf = vec![0u8; psize as usize];
         file.read_exact_at(&mut buf, slot * u64::from(psize))?;
-        match MetaPage::validate_version(&buf, psize, LEGACY_FORMAT_VERSION)? {
+        let mut validity = MetaPage::validate_version(&buf, psize, version)?;
+        if slot == 0 && matches!(validity, MetaValidity::BadVersion(LAST_HEADERED_FORMAT)) {
+            version = LAST_HEADERED_FORMAT;
+            validity = MetaPage::validate_version(&buf, psize, version)?;
+        }
+        match validity {
             MetaValidity::Valid(m) => {
                 if newest.is_none_or(|n| m.txnid > n.txnid) {
                     newest = Some(m);
@@ -278,6 +287,9 @@ fn newest_meta(file: &File, path: &Path, psize: u32) -> Result<MetaPage, BoxErr>
             }
             MetaValidity::BadMagic => {
                 return Err(format!("{} is not a ZeroDB data file", path.display()).into())
+            }
+            MetaValidity::BadVersion(LEGACY_FORMAT_VERSION | LAST_HEADERED_FORMAT) => {
+                return Err("meta slots disagree on the format version".into());
             }
             MetaValidity::BadVersion(v) => return Err(version_error(path, v).into()),
             MetaValidity::BadPageSize(p) => {
@@ -302,13 +314,13 @@ fn version_error(path: &Path, version: u32) -> String {
     } else {
         format!(
             "{} is in on-disk format {version}; this zerodb-tools reads formats \
-             {LEGACY_FORMAT_VERSION} and {FORMAT_VERSION} only",
+             {LEGACY_FORMAT_VERSION}, {LAST_HEADERED_FORMAT} and {FORMAT_VERSION} only",
             path.display()
         )
     }
 }
 
-/// The data file of `env_dir` if it is in [`LEGACY_FORMAT_VERSION`], so
+/// The data file of `env_dir` if it is in format 2 or 3, so
 /// `dump` reads it with this module rather than the engine.
 ///
 /// # Errors
@@ -318,13 +330,16 @@ fn version_error(path: &Path, version: u32) -> String {
 pub fn legacy_data_file(env_dir: &Path) -> Result<Option<naming::EnvDataFile>, BoxErr> {
     let data = naming::resolve(env_dir)?;
     match naming::probe_magic(&data.path)? {
-        Some((magic, LEGACY_FORMAT_VERSION)) if magic == zerodb_core::page::MAGIC => Ok(Some(data)),
+        Some((magic, LEGACY_FORMAT_VERSION | LAST_HEADERED_FORMAT))
+            if magic == zerodb_core::page::MAGIC =>
+        {
+            Ok(Some(data))
+        }
         _ => Ok(None),
     }
 }
 
-/// `dump` of a format 2 environment: the same dump, byte for byte, as the
-/// 0.2.0 `zerodb-tools dump` of that environment.
+/// Logical dump of a format 2 or 3 environment.
 ///
 /// # Errors
 ///
@@ -352,7 +367,7 @@ pub fn write_dump(data: &Path, out: impl Write) -> Result<(), BoxErr> {
     Ok(())
 }
 
-/// `upgrade <old-env-dir> <new-env-dir>`: copy every database of a format 2
+/// `upgrade <old-env-dir> <new-env-dir>`: copy every database of a format 2 or 3
 /// environment into a fresh environment in the current format, in one
 /// command.
 ///
@@ -367,7 +382,7 @@ pub fn write_dump(data: &Path, out: impl Write) -> Result<(), BoxErr> {
 ///
 /// # Errors
 ///
-/// The source is not a format 2 environment, a refusal of the destination,
+/// The source is not a format 2 or 3 environment, a refusal of the destination,
 /// a corrupt source page, a count mismatch, the source changing during the
 /// copy, or an engine error. Every error after the destination is created
 /// leaves a partial environment there, to be deleted, as with `load`.
@@ -389,8 +404,9 @@ pub fn cmd_upgrade(
     let mut report = String::new();
     writeln!(
         report,
-        "upgrade {} (format {LEGACY_FORMAT_VERSION}) -> {} (format {FORMAT_VERSION})",
+        "upgrade {} (format {}) -> {} (format {FORMAT_VERSION})",
         src_dir.display(),
+        src.meta().format_version,
         dst_dir.display()
     )?;
 
