@@ -52,6 +52,7 @@ pub use meta::{
     meta_annex_cap, select as select_meta, DBRecord, MetaChoice, MetaPage, MetaValidity,
     DBRECORD_LEN,
 };
+pub(crate) use overflow::write_run_start;
 pub use overflow::{write_overflow_head, OverflowRef};
 pub(crate) use tree::{
     copy_tree_page, even, BIGDATA_VALUE_LEN, BRANCH_NODE_HEADER, LEAF_NODE_HEADER,
@@ -71,7 +72,8 @@ pub const MAGIC: [u8; 4] = *b"ZDB1";
 /// offset 168, `meta_crc` moved to 172 with split coverage, annex ids at 176.
 /// Version 3 (ADR-0037): 16-byte GC keys `BE(txnid) ‖ BE(seq)`, every GC
 /// record inline and at most [`geometry::gc_chunk_cap`] ids long.
-pub const FORMAT_VERSION: u32 = 3;
+/// Version 4 (ADR-0055) drops the overflow header when it costs a page.
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Size of the common page header, in bytes.
 pub const HEADER_SIZE: usize = 32;

@@ -1,6 +1,7 @@
 //! Overflow pages and value chains (SPEC 02 §5).
 //!
-//! A large value is stored on a contiguous run of `N` pages. The **head** page
+//! Packed runs start at byte zero. The leaf supplies their address and length.
+//! For all other runs of `N` contiguous pages, the **head** page
 //! (lowest pgno of the run) carries the common header with `flags = P_OVERFLOW`
 //! and `ovf_pages = N` in its variant tail (offset 24, u32). Interior pages have
 //! **no** header — they are pure payload. The value bytes begin at the head
@@ -153,4 +154,24 @@ pub fn write_overflow_head(
     let n = payload.len().min(body_cap);
     buf[HEADER_SIZE..HEADER_SIZE + n].copy_from_slice(&payload[..n]);
     Ok(n)
+}
+
+/// Populate the first page of a run. A reservation supplies an empty
+/// payload, so only the logical length selects the layout.
+pub(crate) fn write_run_start(
+    buf: &mut [u8],
+    psize: u32,
+    pgno: u64,
+    txnid: u64,
+    dsize: u32,
+    payload: &[u8],
+) -> Result<usize, PageError> {
+    let len = u64::from(dsize);
+    if super::geometry::run_offset(len, psize) == 0 {
+        let take = payload.len().min(psize as usize);
+        buf[..take].copy_from_slice(&payload[..take]);
+        return Ok(take);
+    }
+    let pages = super::geometry::run_pages(len, psize);
+    write_overflow_head(buf, psize, pgno, txnid, pages as u32, payload)
 }

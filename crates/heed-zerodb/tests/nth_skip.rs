@@ -300,7 +300,8 @@ fn damage_page(dir: &std::path::Path, flag: u16, needle: &[u8], off: usize) -> u
 fn skip_does_not_read_skipped_overflow_values() {
     let dir = tempfile::tempdir().unwrap();
     let mut big = b"OVERFLOW-MARKER".to_vec();
-    big.resize(3 * PS, 0x7A);
+    // Cross a page boundary by one byte so the run has a header to damage.
+    big.resize(3 * PS + 1, 0x7A);
     build_corruptible(dir.path(), &big);
     damage_page(
         dir.path(),

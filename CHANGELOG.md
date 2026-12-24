@@ -6,7 +6,15 @@ the release workflow publishes the section matching the tag as the GitHub releas
 
 ## [Unreleased]
 
+**On-disk format 4.** Close all users of a v2 or v3 environment and run
+`zerodb-tools upgrade <old-env-dir> <new-env-dir>` before switching to the new
+directory. Keep the source for rollback. The engine rejects older files.
+
 ### Added
+
+- **Packed overflow** (ADR-0055). The engine omits a 32-byte overflow
+  header when that saves a page. The leaf describes the contiguous value.
+  Packed runs lack independent type, length and writer stamp checks.
 
 - **Sorted-run append** (ADR-0054; LMDB has no such call).
   `Database::put_sorted(txn, entries)` and `Database::sorted_writer(txn)`,
@@ -81,9 +89,9 @@ the release workflow publishes the section matching the tag as the GitHub releas
 - New error variant `MdbError::BadDbi`.
 - A runnable example, `cargo run -p zerodb --example basic`.
 - **`zerodb-tools upgrade <old-env-dir> <new-env-dir>`** copies a format 2
-  environment (0.2.0) into a fresh current-format one, keeping its data-file
+  or 3 environment into a fresh current-format one, keeping its data-file
   name and page size, and checks entry counts and invariants. `dump` also reads
-  format 2 files, producing the dump the 0.2.0 tools did.
+  formats 2 and 3.
 - `zerodb_core::page::MetaPage::validate_version`: SPEC 02 §3.2's meta-slot
   check against a given format version, for tools that read an older file.
 - `zerodb::EnvFlags::from_bits_truncate`.

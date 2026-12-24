@@ -1358,6 +1358,11 @@ some DB tree walked from a meta root. Applies to the live meta's snapshot.
   reachable exactly once through some DB tree (main, its named sub-DBs, or the
   GC DB), or listed exactly once in the GC DB's free set — never both, never
   neither (SPEC 02 §7/§8).
+- Under ADR-0055, the packed case of INV-11 uses the leaf length and
+  address as its sole descriptor (SPEC 02 §5). Bounds, contiguous allocation,
+  unique ownership and accounting still apply. INV-20 only checks pages
+  carrying stamps. Packed data cannot independently detect a bad head type,
+  transaction stamp or page count.
 - **INV-11** — Overflow integrity: every `F_BIGDATA` leaf node points to a
   `P_OVERFLOW` head with `ovf_pages == ceil((HEADER_SIZE + dsize)/psize)`; the
   run's `ovf_pages` pages are contiguous, reachable only through that one node
